@@ -34,19 +34,15 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // Image state (camera mode or screenshot fallback)
   const [processed, setProcessed] = useState<ProcessedImage | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
 
-  // URL mode & blocked screenshot fallback
   const [urlInput, setUrlInput] = useState('');
   const [scrapeBlocked, setScrapeBlocked] = useState(false);
   const screenshotInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Duplicate guard state
   const [duplicateMatch, setDuplicateMatch] = useState<WardrobeItem | null>(null);
 
-  // Form fields
   const [name, setName] = useState('');
   const [category, setCategory] = useState<ItemCategory>('top');
   const [subCategory, setSubCategory] = useState('shirt');
@@ -194,7 +190,6 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     setError(null);
     setStatusMsg('Compressing screenshot (1024px, quality 0.75)…');
     try {
-      // Reuse existing 1024px JPEG/WebP 0.75 compressor (no background removal)
       const compressed = await processCheckInSelfie(file);
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       setProcessed(compressed);
@@ -269,7 +264,6 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       return;
     }
 
-    // Deterministic duplicate check against cached owned items before saving
     const cached = await getCachedItems();
     const dup = findDuplicateOwnedItem({ sub_category: subCategory, color }, cached);
     if (dup && !duplicateMatch) {
@@ -280,27 +274,30 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     await persistItem();
   };
 
+  const inputClass =
+    'w-full rounded-xl border border-sand bg-linen/70 px-3 py-2 text-xs outline-none transition focus:border-cognac focus:bg-cream';
+
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-slate-900/50 p-0 sm:items-center sm:p-4">
-      <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl bg-white p-5 shadow-xl sm:rounded-3xl">
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-espresso/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4">
+      <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-sand bg-cream p-5 shadow-cozy-lg sm:rounded-3xl">
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-slate-900">Add Wardrobe Item</h2>
+          <h2 className="font-display text-lg font-semibold text-espresso">Add Wardrobe Item</h2>
           <button
             type="button"
             onClick={handleClose}
-            className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="rounded-full p-1.5 text-clay transition hover:bg-oat hover:text-espresso"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
         {/* Mode toggle */}
-        <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
+        <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-oat/80 p-1">
           <button
             type="button"
             onClick={() => setMode('camera')}
             className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
-              mode === 'camera' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+              mode === 'camera' ? 'bg-cream text-espresso shadow-sm' : 'text-taupe'
             }`}
           >
             <Camera className="h-3.5 w-3.5" /> Camera Cutout
@@ -309,7 +306,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             type="button"
             onClick={() => setMode('url')}
             className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
-              mode === 'url' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
+              mode === 'url' ? 'bg-cream text-espresso shadow-sm' : 'text-taupe'
             }`}
           >
             <LinkIcon className="h-3.5 w-3.5" /> Shopping URL
@@ -325,15 +322,15 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
               disabled={busy}
             />
             {previewUrl && (
-              <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-2.5">
+              <div className="flex items-center gap-3 rounded-xl border border-sand/60 bg-linen/80 p-2.5">
                 <img
                   src={previewUrl}
                   alt="Cutout preview"
-                  className="h-16 w-16 rounded-lg bg-white object-contain p-1"
+                  className="h-16 w-16 rounded-lg bg-cream object-contain p-1"
                 />
-                <div className="text-xs text-slate-600">
-                  <p className="font-semibold text-slate-800">WebP Cutout Ready</p>
-                  <p>
+                <div className="text-xs text-taupe">
+                  <p className="font-semibold text-espresso">WebP Cutout Ready</p>
+                  <p className="tabular-nums">
                     {processed?.sizeKB} KB · {processed?.width}×{processed?.height}px
                   </p>
                 </div>
@@ -348,19 +345,19 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
                 placeholder="Paste Myntra / Ajio / Zudio / Amazon link"
-                className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs outline-none focus:border-teal-600"
+                className={`flex-1 ${inputClass}`}
               />
               <button
                 type="button"
                 onClick={handleScrapeUrl}
                 disabled={busy || !urlInput.trim()}
-                className="shrink-0 rounded-xl bg-slate-900 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                className="shrink-0 rounded-xl bg-espresso px-3.5 py-2 text-xs font-semibold text-cream transition hover:bg-cognac disabled:opacity-50"
               >
                 Fetch
               </button>
             </div>
             {scrapeBlocked && (
-              <div className="space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+              <div className="space-y-2 rounded-xl border border-ochre/30 bg-ochre-soft p-3 text-xs text-ochre">
                 <p>
                   Couldn&apos;t read this link automatically. Upload a screenshot of the product
                   page to auto-tag it.
@@ -376,20 +373,20 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
                   type="button"
                   disabled={busy}
                   onClick={() => screenshotInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-ochre px-3 py-1.5 text-[11px] font-semibold text-cream hover:opacity-90 disabled:opacity-50"
                 >
                   <Upload className="h-3.5 w-3.5" /> Upload Screenshot
                 </button>
               </div>
             )}
             {(previewUrl || imageUrl) && (
-              <div className="flex items-center gap-3 rounded-xl bg-slate-50 p-2">
+              <div className="flex items-center gap-3 rounded-xl border border-sand/60 bg-linen/80 p-2">
                 <img
                   src={previewUrl || imageUrl}
                   alt="Product preview"
-                  className="h-14 w-14 rounded-lg bg-white object-contain"
+                  className="h-14 w-14 rounded-lg bg-cream object-contain"
                 />
-                <p className="line-clamp-2 text-[11px] text-slate-500">
+                <p className="line-clamp-2 text-[11px] text-taupe">
                   {previewUrl ? `Screenshot ready (${processed?.sizeKB} KB)` : 'Product image linked'}
                 </p>
               </div>
@@ -398,35 +395,37 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
         )}
 
         {statusMsg && (
-          <div className="mb-3 flex items-center gap-2 rounded-xl bg-teal-50 px-3 py-2 text-xs text-teal-800">
-            {busy && <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />}
+          <div className="mb-3 flex items-center gap-2 rounded-xl bg-sage-soft px-3 py-2 text-xs text-sage">
+            {busy && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />}
             <span>{statusMsg}</span>
           </div>
         )}
         {error && (
-          <div className="mb-3 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</div>
+          <div className="mb-3 rounded-xl border border-rust/20 bg-rust-soft px-3 py-2 text-xs text-rust">
+            {error}
+          </div>
         )}
 
         <form onSubmit={handleSave} className="space-y-3">
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-slate-500">Name</label>
+            <label className="mb-1 block text-[11px] font-medium text-taupe">Name</label>
             <input
               type="text"
               required
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Olive Slim Linen Shirt"
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-teal-600"
+              className="w-full rounded-xl border border-sand bg-linen/70 px-3 py-2 text-sm outline-none transition focus:border-cognac focus:bg-cream"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-slate-500">Category</label>
+              <label className="mb-1 block text-[11px] font-medium text-taupe">Category</label>
               <select
                 value={category}
                 onChange={(e) => setCategory(e.target.value as ItemCategory)}
-                className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs outline-none focus:border-teal-600"
+                className={inputClass}
               >
                 <option value="top">Top</option>
                 <option value="bottom">Bottom</option>
@@ -435,24 +434,24 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-slate-500">Sub-category</label>
+              <label className="mb-1 block text-[11px] font-medium text-taupe">Sub-category</label>
               <input
                 type="text"
                 value={subCategory}
                 onChange={(e) => setSubCategory(e.target.value)}
                 placeholder="shirt / jeans / chinos"
-                className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs outline-none focus:border-teal-600"
+                className={inputClass}
               />
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-slate-500">Color</label>
+              <label className="mb-1 block text-[11px] font-medium text-taupe">Color</label>
               <div className="flex items-center gap-1.5">
                 {/^#[0-9a-fA-F]{6}$/.test(hexColor) && (
                   <span
-                    className="h-6 w-6 shrink-0 rounded-full border border-black/15"
+                    className="h-6 w-6 shrink-0 rounded-full border border-espresso/15"
                     style={{ backgroundColor: hexColor }}
                   />
                 )}
@@ -461,68 +460,68 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
                   value={color}
                   onChange={(e) => setColor(e.target.value)}
                   placeholder="olive / navy / white"
-                  className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs outline-none focus:border-teal-600"
+                  className={inputClass}
                 />
               </div>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-slate-500">Fit</label>
+              <label className="mb-1 block text-[11px] font-medium text-taupe">Fit</label>
               <input
                 type="text"
                 value={fit}
                 onChange={(e) => setFit(e.target.value)}
                 placeholder="slim_tapered / straight"
-                className="w-full rounded-xl border border-slate-300 px-2.5 py-2 text-xs outline-none focus:border-teal-600"
+                className={inputClass}
               />
             </div>
           </div>
 
           <div className="grid grid-cols-3 gap-2">
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-slate-500">Rise</label>
+              <label className="mb-1 block text-[11px] font-medium text-taupe">Rise</label>
               <input
                 type="text"
                 value={rise}
                 onChange={(e) => setRise(e.target.value)}
                 placeholder="mid_rise"
-                className="w-full rounded-xl border border-slate-300 px-2 py-2 text-xs outline-none focus:border-teal-600"
+                className={inputClass}
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-slate-500">Inseam (in)</label>
+              <label className="mb-1 block text-[11px] font-medium text-taupe">Inseam (in)</label>
               <input
                 type="number"
                 step="0.5"
                 value={inseamIn}
                 onChange={(e) => setInseamIn(e.target.value)}
                 placeholder="30"
-                className="w-full rounded-xl border border-slate-300 px-2 py-2 text-xs outline-none focus:border-teal-600"
+                className={inputClass}
               />
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-slate-500">Price (₹)</label>
+              <label className="mb-1 block text-[11px] font-medium text-taupe">Price (₹)</label>
               <input
                 type="number"
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
                 placeholder="1299"
-                className="w-full rounded-xl border border-slate-300 px-2 py-2 text-xs outline-none focus:border-teal-600"
+                className={inputClass}
               />
             </div>
           </div>
 
           <div>
-            <label className="mb-1 block text-[11px] font-medium text-slate-500">Occasions</label>
+            <label className="mb-1 block text-[11px] font-medium text-taupe">Occasions</label>
             <div className="flex flex-wrap gap-1.5">
               {OCCASIONS.map((occ) => (
                 <button
                   key={occ}
                   type="button"
                   onClick={() => toggleOccasion(occ)}
-                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium capitalize ${
+                  className={`rounded-full px-3 py-1 text-[11px] font-medium capitalize transition ${
                     occasion.includes(occ)
-                      ? 'bg-slate-900 text-white'
-                      : 'bg-slate-100 text-slate-600'
+                      ? 'bg-espresso text-cream'
+                      : 'bg-oat text-taupe hover:text-espresso'
                   }`}
                 >
                   {occ.replace('_', ' ')}
@@ -531,9 +530,8 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             </div>
           </div>
 
-          {/* Live fit rule feedback */}
           {(liveEval.flags.length > 0 || liveEval.hemBadge) && (
-            <div className="space-y-1.5 rounded-xl bg-amber-50 p-2.5 text-[11px] text-amber-900">
+            <div className="space-y-1.5 rounded-xl bg-ochre-soft p-2.5 text-[11px] text-ochre">
               {liveEval.hemBadge && (
                 <div className="flex items-center gap-1.5 font-medium">
                   <Scissors className="h-3.5 w-3.5 shrink-0" />
@@ -541,7 +539,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
                 </div>
               )}
               {liveEval.flags.map((flag) => (
-                <div key={flag} className="flex items-center gap-1.5 text-rose-700">
+                <div key={flag} className="flex items-center gap-1.5 text-rust">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                   <span>{flag}</span>
                 </div>
@@ -549,9 +547,8 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             </div>
           )}
 
-          {/* Duplicate guard warning */}
           {duplicateMatch && (
-            <div className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950">
+            <div className="space-y-2 rounded-xl border border-ochre/30 bg-ochre-soft p-3 text-xs text-espresso">
               <p className="font-medium">
                 You already own <span className="font-semibold">{duplicateMatch.name}</span> (
                 {duplicateMatch.color.replace(/_/g, ' ')}{' '}
@@ -561,14 +558,14 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
                 <button
                   type="button"
                   onClick={() => void persistItem()}
-                  className="rounded-lg bg-slate-900 px-3 py-1.5 text-[11px] font-semibold text-white"
+                  className="rounded-lg bg-espresso px-3 py-1.5 text-[11px] font-semibold text-cream"
                 >
                   Save Anyway
                 </button>
                 <button
                   type="button"
                   onClick={() => setDuplicateMatch(null)}
-                  className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-slate-700"
+                  className="rounded-lg border border-sand bg-cream px-3 py-1.5 text-[11px] font-semibold text-taupe"
                 >
                   Cancel
                 </button>
@@ -580,7 +577,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             <select
               value={itemStatus}
               onChange={(e) => setItemStatus(e.target.value as ItemStatus)}
-              className="rounded-xl border border-slate-300 px-2.5 py-2.5 text-xs font-medium"
+              className="rounded-xl border border-sand bg-linen/70 px-2.5 py-2.5 text-xs font-medium text-espresso"
             >
               <option value="owned">Owned</option>
               <option value="wishlist">Wishlist</option>
@@ -588,7 +585,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             <button
               type="submit"
               disabled={busy}
-              className="flex-1 rounded-xl bg-teal-700 py-2.5 text-sm font-semibold text-white transition hover:bg-teal-800 disabled:opacity-50"
+              className="flex-1 rounded-xl bg-cognac py-2.5 text-sm font-semibold text-cream shadow-sm transition hover:bg-cognac-dark disabled:opacity-50"
             >
               {busy ? 'Working…' : 'Save Item'}
             </button>

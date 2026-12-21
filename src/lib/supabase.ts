@@ -75,6 +75,11 @@ async function apiFetch<T>(
     throw new ApiError('Unauthorized — invalid access key.', 401);
   }
 
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new ApiError('API endpoint unavailable (expected JSON response).', 502);
+  }
+
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new ApiError(

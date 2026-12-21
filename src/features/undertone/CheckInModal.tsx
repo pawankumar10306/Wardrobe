@@ -69,11 +69,11 @@ export const CheckInModal: React.FC<CheckInModalProps> = ({
   return (
     <div className="space-y-4">
       {/* Privacy Banner */}
-      <div className="flex items-start gap-2.5 rounded-2xl border border-teal-200 bg-teal-50 p-3.5 text-xs text-teal-900">
-        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-teal-700" />
+      <div className="flex items-start gap-2.5 rounded-2xl border border-sage/25 bg-sage-soft p-3.5 text-xs text-espresso">
+        <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-sage" />
         <div>
-          <p className="font-semibold">Ephemeral Selfie Analysis</p>
-          <p className="text-teal-800/80">
+          <p className="font-semibold text-sage">Ephemeral Selfie Analysis</p>
+          <p className="mt-0.5 text-taupe">
             Photos are resized in your browser, analyzed in memory by Gemini 2.5 Flash, and discarded
             immediately. Nothing is ever stored.
           </p>
@@ -81,12 +81,14 @@ export const CheckInModal: React.FC<CheckInModalProps> = ({
       </div>
 
       {/* Capture Card */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="mb-3 flex items-center gap-2">
-          <SunMedium className="h-4 w-4 text-amber-500" />
-          <h2 className="text-sm font-semibold text-slate-900">Daily Undertone Check-In</h2>
+      <div className="rounded-2xl border border-sand/80 bg-cream p-4 shadow-cozy">
+        <div className="mb-2 flex items-center gap-2">
+          <SunMedium className="h-4 w-4 text-ochre" />
+          <h2 className="font-display text-base font-semibold text-espresso">
+            Daily Undertone Check-In
+          </h2>
         </div>
-        <p className="mb-3 text-xs text-slate-500">
+        <p className="mb-3 text-xs text-taupe">
           Stand in natural daylight near a white wall or neutral object for accurate white balance.
         </p>
 
@@ -98,22 +100,24 @@ export const CheckInModal: React.FC<CheckInModalProps> = ({
         />
 
         {busy && status && (
-          <div className="mt-3 flex items-center gap-2 rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-700">
-            <Loader2 className="h-4 w-4 animate-spin text-teal-700" />
+          <div className="mt-3 flex items-center gap-2 rounded-xl bg-oat/70 px-3 py-2 text-xs text-espresso">
+            <Loader2 className="h-4 w-4 animate-spin text-cognac" />
             <span>{status}</span>
           </div>
         )}
 
         {error && (
-          <div className="mt-3 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</div>
+          <div className="mt-3 rounded-xl border border-rust/20 bg-rust-soft px-3 py-2 text-xs text-rust">
+            {error}
+          </div>
         )}
 
         {lastResult && (
           <div
             className={`mt-3 space-y-1.5 rounded-xl p-3 text-xs ${
               lastResult.ignored
-                ? 'bg-amber-50 text-amber-900'
-                : 'bg-emerald-50 text-emerald-900'
+                ? 'bg-ochre-soft text-ochre'
+                : 'bg-sage-soft text-espresso'
             }`}
           >
             <div className="flex items-center gap-1.5 font-semibold">
@@ -124,7 +128,7 @@ export const CheckInModal: React.FC<CheckInModalProps> = ({
                 </>
               ) : (
                 <>
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-sage" />
                   <span>
                     Voted {lastResult.analysis.detected_undertone} (
                     {Math.round(lastResult.analysis.confidence * 100)}% conf)
@@ -132,8 +136,8 @@ export const CheckInModal: React.FC<CheckInModalProps> = ({
                 </>
               )}
             </div>
-            <p>{lastResult.analysis.white_balance_note}</p>
-            <p className="text-[11px] opacity-75">
+            <p className="text-taupe">{lastResult.analysis.white_balance_note}</p>
+            <p className="text-[11px] text-clay">
               Lighting: {lastResult.analysis.lighting_quality} · Payload: {lastResult.sizeKB} KB
               (discarded)
             </p>
@@ -142,10 +146,12 @@ export const CheckInModal: React.FC<CheckInModalProps> = ({
       </div>
 
       {/* Rolling Undertone Scores */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <div className="mb-3 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-900">Rolling Undertone Calibration</h3>
-          <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-semibold text-slate-700">
+      <div className="rounded-2xl border border-sand/80 bg-cream p-4 shadow-cozy">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h3 className="font-display text-sm font-semibold text-espresso">
+            Rolling Undertone Calibration
+          </h3>
+          <span className="rounded-full bg-oat px-2.5 py-0.5 text-[10px] font-semibold text-espresso">
             {boostInfo.boostPercent > 0 ? `+${boostInfo.boostPercent}% boost` : '0% boost'}
           </span>
         </div>
@@ -153,20 +159,19 @@ export const CheckInModal: React.FC<CheckInModalProps> = ({
         <div className="space-y-2.5">
           {(['warm', 'cool', 'neutral'] as const).map((tone) => {
             const val = Number(profile.undertone_scores[tone] ?? 0);
-            const pct = boostInfo.sampleCount === 0 ? 0 : Math.min(100, Math.round((val / totalScore) * 100));
+            const pct =
+              boostInfo.sampleCount === 0
+                ? 0
+                : Math.min(100, Math.round((val / totalScore) * 100));
             const barColor =
-              tone === 'warm'
-                ? 'bg-amber-500'
-                : tone === 'cool'
-                  ? 'bg-sky-500'
-                  : 'bg-slate-500';
+              tone === 'warm' ? 'bg-ochre' : tone === 'cool' ? 'bg-[#6A889B]' : 'bg-clay';
             return (
               <div key={tone} className="space-y-1">
                 <div className="flex justify-between text-xs">
-                  <span className="font-medium capitalize text-slate-700">{tone}</span>
-                  <span className="text-slate-500">{val.toFixed(2)} pts</span>
+                  <span className="font-medium capitalize text-espresso">{tone}</span>
+                  <span className="tabular-nums text-taupe">{val.toFixed(2)} pts</span>
                 </div>
-                <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+                <div className="h-2 overflow-hidden rounded-full bg-oat">
                   <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
                 </div>
               </div>
@@ -174,32 +179,32 @@ export const CheckInModal: React.FC<CheckInModalProps> = ({
           })}
         </div>
 
-        <p className="mt-3 text-[11px] text-slate-500">
+        <p className="mt-3 text-[11px] text-clay">
           {boostInfo.sampleCount} valid check-ins logged. +15% boost unlocks once samples ≥ 5 and
           one undertone leads by &gt; 2.0 pts.
         </p>
       </div>
 
-      {/* Latest Lighting Metadata (no photos, no calendar) */}
+      {/* Latest Lighting Metadata */}
       {recentCheckIns.length > 0 && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+        <div className="rounded-2xl border border-sand/80 bg-cream p-4 shadow-cozy">
+          <h3 className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-taupe">
             Recent Calibrations
           </h3>
           <div className="space-y-1.5">
             {recentCheckIns.slice(0, 5).map((log) => (
               <div
                 key={log.id}
-                className="flex items-center justify-between rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs"
+                className="flex items-center justify-between rounded-xl bg-linen/80 px-3 py-2 text-xs"
               >
-                <span className="font-medium capitalize text-slate-800">
+                <span className="font-medium capitalize text-espresso">
                   {log.detected_undertone} ({Math.round(log.confidence * 100)}%)
                 </span>
                 <span
                   className={`rounded-full px-2 py-0.5 text-[10px] font-medium capitalize ${
                     log.lighting_quality === 'poor'
-                      ? 'bg-amber-100 text-amber-800'
-                      : 'bg-emerald-100 text-emerald-800'
+                      ? 'bg-ochre-soft text-ochre'
+                      : 'bg-sage-soft text-sage'
                   }`}
                 >
                   {log.lighting_quality === 'poor' ? 'ignored · poor light' : log.lighting_quality}

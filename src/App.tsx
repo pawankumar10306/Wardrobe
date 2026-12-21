@@ -109,13 +109,15 @@ const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => vo
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-24">
+    <div className="min-h-screen bg-linen pb-24">
       {/* Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-sand/80 bg-cream/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-lg items-center justify-between px-4 py-3">
           <div>
-            <h1 className="text-base font-bold text-slate-900">Wardrobe</h1>
-            <p className="text-[11px] text-slate-500">
+            <h1 className="font-display text-xl font-semibold leading-none tracking-tight text-espresso">
+              Wardrobe
+            </h1>
+            <p className="mt-1 text-[11px] text-taupe">
               {ownedItems.length} owned ·{' '}
               {boostInfo.dominant
                 ? `${boostInfo.dominant} (+${boostInfo.boostPercent}%)`
@@ -126,7 +128,7 @@ const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => vo
             <button
               type="button"
               onClick={() => setShowAdd(true)}
-              className="flex items-center gap-1 rounded-xl bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+              className="flex items-center gap-1 rounded-xl bg-cognac px-3.5 py-2 text-xs font-semibold text-cream shadow-sm transition hover:bg-cognac-dark active:scale-[0.98]"
             >
               <Plus className="h-4 w-4" /> Add
             </button>
@@ -135,7 +137,7 @@ const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => vo
               onClick={onLock}
               title="Lock Wardrobe"
               aria-label="Lock Wardrobe"
-              className="rounded-xl border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              className="rounded-xl border border-sand bg-cream p-2 text-taupe transition hover:bg-oat hover:text-espresso"
             >
               <Lock className="h-4 w-4" />
             </button>
@@ -146,17 +148,17 @@ const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => vo
       {/* Main content */}
       <main className="mx-auto max-w-lg px-4 py-4">
         {tab === 'wardrobe' && (
-          <div className="space-y-3">
-            <div className="flex gap-1.5 overflow-x-auto pb-1">
+          <div className="space-y-3.5">
+            <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
               {['all', 'top', 'bottom', 'footwear', 'layer'].map((cat) => (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => setCategoryFilter(cat)}
-                  className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium capitalize ${
+                  className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium capitalize transition ${
                     categoryFilter === cat
-                      ? 'bg-slate-900 text-white'
-                      : 'border border-slate-200 bg-white text-slate-600'
+                      ? 'bg-espresso text-cream shadow-sm'
+                      : 'border border-sand bg-cream text-taupe hover:border-clay hover:text-espresso'
                   }`}
                 >
                   {cat}
@@ -165,18 +167,22 @@ const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => vo
             </div>
 
             {filteredWardrobe.length === 0 ? (
-              <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
-                <Shirt className="h-8 w-8 text-slate-300" />
+              <div className="flex flex-col items-center gap-3 rounded-3xl border border-dashed border-sand bg-cream/80 p-10 text-center shadow-cozy">
+                <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-oat">
+                  <Shirt className="h-7 w-7 stroke-[1.5] text-cognac" />
+                </div>
                 <div>
-                  <p className="text-sm font-semibold text-slate-800">No items here yet</p>
-                  <p className="text-xs text-slate-500">
-                    Tap Add to scan a piece with your camera or paste a shopping URL.
+                  <p className="font-display text-base font-semibold text-espresso">
+                    Your rack is empty
+                  </p>
+                  <p className="mt-0.5 text-xs text-taupe">
+                    Tap Add to snap a garment or paste a shopping link.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => setShowAdd(true)}
-                  className="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white"
+                  className="rounded-xl bg-cognac px-4 py-2 text-xs font-semibold text-cream shadow-sm hover:bg-cognac-dark"
                 >
                   + Add First Item
                 </button>
@@ -219,8 +225,8 @@ const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => vo
       </main>
 
       {/* Bottom 4-Tab Nav */}
-      <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto grid max-w-lg grid-cols-4">
+      <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-sand/90 bg-cream/95 backdrop-blur-md">
+        <div className="mx-auto grid max-w-lg grid-cols-4 px-2">
           {navItems.map((nav) => {
             const active = tab === nav.id;
             return (
@@ -228,10 +234,13 @@ const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => vo
                 key={nav.id}
                 type="button"
                 onClick={() => setTab(nav.id)}
-                className={`flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-medium transition ${
-                  active ? 'text-teal-700' : 'text-slate-400 hover:text-slate-700'
+                className={`relative flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-medium transition ${
+                  active ? 'text-cognac' : 'text-clay hover:text-espresso'
                 }`}
               >
+                {active && (
+                  <span className="absolute top-0 h-0.5 w-8 rounded-full bg-cognac" />
+                )}
                 {nav.icon}
                 <span>{nav.label}</span>
               </button>

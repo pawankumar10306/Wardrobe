@@ -40,10 +40,13 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
         type="button"
         disabled={disabled}
         onClick={() => inputRef.current?.click()}
-        className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-slate-700 transition hover:border-teal-600 hover:bg-teal-50/40 disabled:opacity-50"
+        className="flex w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-sand bg-linen/70 px-4 py-6 text-espresso transition hover:border-cognac hover:bg-cognac-soft/50 disabled:opacity-50"
       >
-        <Camera className="h-6 w-6 text-teal-700" />
-        <span className="text-xs font-semibold">{label}</span>
+        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-cream shadow-cozy">
+          <Camera className="h-5 w-5 text-cognac" />
+        </div>
+        <span className="text-xs font-semibold text-espresso">{label}</span>
+        <span className="text-[11px] text-taupe">Opens camera or gallery</span>
       </button>
     </div>
   );
