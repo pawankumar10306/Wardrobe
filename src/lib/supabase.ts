@@ -10,6 +10,7 @@ import type {
 } from './types';
 
 export const ACCESS_KEY_STORAGE = 'wardrobe_access_key';
+const BOOTSTRAP_CACHE_STORAGE = 'wardrobe_bootstrap_cache_v1';
 
 let unauthorizedHandler: (() => void) | null = null;
 
@@ -36,8 +37,37 @@ export function setStoredAccessKey(key: string) {
 export function clearStoredAccessKey() {
   try {
     localStorage.removeItem(ACCESS_KEY_STORAGE);
+    localStorage.removeItem(BOOTSTRAP_CACHE_STORAGE);
   } catch {
     // ignore
+  }
+}
+
+export function readBootstrapCache(): WardrobeBootstrap | null {
+  try {
+    const raw = localStorage.getItem(BOOTSTRAP_CACHE_STORAGE);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as WardrobeBootstrap;
+    if (!parsed || !parsed.profile || !Array.isArray(parsed.items)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function writeBootstrapCache(data: WardrobeBootstrap): void {
+  try {
+    const compact: WardrobeBootstrap = {
+      profile: data.profile,
+      recentCheckIns: (data.recentCheckIns ?? []).slice(0, 10),
+      items: data.items.map((item) => ({
+        ...item,
+        image_url: item.image_url?.startsWith('data:') ? null : item.image_url ?? null,
+      })),
+    };
+    localStorage.setItem(BOOTSTRAP_CACHE_STORAGE, JSON.stringify(compact));
+  } catch {
+    // ignore quota errors
   }
 }
 
@@ -52,7 +82,8 @@ export class ApiError extends Error {
 async function apiFetch<T>(
   path: string,
   options: RequestInit = {},
-  overrideKey?: string
+  overrideKey?: string,
+  timeoutMs = 15000
 ): Promise<T> {
   const key = overrideKey ?? getStoredAccessKey();
   const headers = new Headers(options.headers);
@@ -63,10 +94,24 @@ async function apiFetch<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(path, {
-    ...options,
-    headers,
-  });
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      ...options,
+      headers,
+      signal: options.signal ?? controller.signal,
+    });
+  } catch (err) {
+    if ((err as Error).name === 'AbortError') {
+      throw new ApiError('Request timed out. Please try again.', 504);
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+  }
 
   if (res.status === 401) {
     if (!overrideKey && unauthorizedHandler) {
@@ -158,25 +203,35 @@ export function tagItemImage(
   mimeType: string,
   options?: { hintName?: string; sourceUrl?: string }
 ): Promise<TaggedItemDraft> {
-  return apiFetch<TaggedItemDraft>('/api/tag-item', {
-    method: 'POST',
-    body: JSON.stringify({
-      imageBase64,
-      mimeType,
-      hintName: options?.hintName,
-      source_url: options?.sourceUrl,
-    }),
-  });
+  return apiFetch<TaggedItemDraft>(
+    '/api/tag-item',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        imageBase64,
+        mimeType,
+        hintName: options?.hintName,
+        source_url: options?.sourceUrl,
+      }),
+    },
+    undefined,
+    30000
+  );
 }
 
 export function analyzeCheckInSelfie(
   imageBase64: string,
   mimeType: string
 ): Promise<CheckInAnalysisResult> {
-  return apiFetch<CheckInAnalysisResult>('/api/analyze-outfit', {
-    method: 'POST',
-    body: JSON.stringify({ imageBase64, mimeType }),
-  });
+  return apiFetch<CheckInAnalysisResult>(
+    '/api/analyze-outfit',
+    {
+      method: 'POST',
+      body: JSON.stringify({ imageBase64, mimeType }),
+    },
+    undefined,
+    30000
+  );
 }
 
 export function submitCheckIn(

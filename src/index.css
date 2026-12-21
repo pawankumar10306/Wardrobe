@@ -19,6 +19,64 @@
     background-color: #e6d2c1;
     color: #2d241e;
   }
+
+  :focus-visible {
+    outline: 2px solid #7a4b37;
+    outline-offset: 2px;
+  }
+}
+
+@keyframes toastEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dialogEnter {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes sheetEnter {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.toast-enter {
+  animation: toastEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dialog-enter {
+  animation: dialogEnter 150ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.sheet-enter {
+  animation: sheetEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-enter,
+  .dialog-enter,
+  .sheet-enter {
+    animation: none;
+  }
 }
 
 .safe-bottom {

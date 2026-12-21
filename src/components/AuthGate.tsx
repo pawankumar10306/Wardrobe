@@ -4,22 +4,34 @@ import {
   clearStoredAccessKey,
   fetchWardrobeState,
   getStoredAccessKey,
+  readBootstrapCache,
   setStoredAccessKey,
   setUnauthorizedHandler,
+  writeBootstrapCache,
 } from '../lib/supabase';
 import type { WardrobeBootstrap } from '../lib/types';
 
 interface AuthGateProps {
-  children: (ctx: { initialData: WardrobeBootstrap; onLock: () => void }) => React.ReactNode;
+  children: (ctx: {
+    initialData: WardrobeBootstrap;
+    isSyncing: boolean;
+    onLock: () => void;
+  }) => React.ReactNode;
 }
 
 export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
   const [inputKey, setInputKey] = useState('');
   const [showKey, setShowKey] = useState(false);
-  const [checking, setChecking] = useState(true);
+  const [data, setData] = useState<WardrobeBootstrap | null>(() => {
+    return getStoredAccessKey() ? readBootstrapCache() : null;
+  });
+  const [checking, setChecking] = useState(() => {
+    const saved = getStoredAccessKey();
+    return Boolean(saved) && !readBootstrapCache();
+  });
+  const [isSyncing, setIsSyncing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [data, setData] = useState<WardrobeBootstrap | null>(null);
 
   const handleLock = () => {
     clearStoredAccessKey();
@@ -41,16 +53,29 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
       return;
     }
 
+    const hadCache = Boolean(readBootstrapCache());
+    if (hadCache) {
+      setIsSyncing(true);
+    }
+
     fetchWardrobeState(saved)
       .then((res) => {
+        writeBootstrapCache(res);
         setData(res);
         setError(null);
       })
       .catch((err: Error) => {
-        clearStoredAccessKey();
-        setError(err.message || 'Could not verify saved key.');
+        // Keep cached UI if offline/network timeout; only lock on auth errors
+        if (err.message.toLowerCase().includes('unauthorized') || !hadCache) {
+          clearStoredAccessKey();
+          setData(null);
+          setError(err.message || 'Could not verify saved key.');
+        }
       })
-      .finally(() => setChecking(false));
+      .finally(() => {
+        setChecking(false);
+        setIsSyncing(false);
+      });
 
     return () => setUnauthorizedHandler(null);
   }, []);
@@ -65,6 +90,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
     try {
       const res = await fetchWardrobeState(trimmed);
       setStoredAccessKey(trimmed);
+      writeBootstrapCache(res);
       setData(res);
     } catch (err) {
       setError((err as Error).message || 'Invalid access key.');
@@ -75,11 +101,37 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
 
   if (checking) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-linen p-6">
-        <div className="flex flex-col items-center gap-3 text-taupe">
-          <Loader2 className="h-6 w-6 animate-spin text-cognac" />
-          <p className="font-display text-sm font-medium text-espresso">Opening your wardrobe…</p>
-        </div>
+      <div className="min-h-screen bg-linen pb-24">
+        <header className="border-b border-sand/80 bg-cream/90">
+          <div className="mx-auto flex max-w-lg items-center justify-between px-4 py-3">
+            <div className="space-y-1.5">
+              <div className="h-5 w-24 animate-pulse rounded-lg bg-oat" />
+              <div className="h-3 w-36 animate-pulse rounded-md bg-oat/70" />
+            </div>
+            <div className="h-9 w-20 animate-pulse rounded-xl bg-oat" />
+          </div>
+        </header>
+        <main className="mx-auto max-w-lg space-y-3.5 px-4 py-4">
+          <div className="flex gap-2">
+            {[1, 2, 3, 4].map((n) => (
+              <div key={n} className="h-7 w-16 animate-pulse rounded-full bg-oat" />
+            ))}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            {[1, 2, 3, 4].map((n) => (
+              <div
+                key={n}
+                className="overflow-hidden rounded-2xl border border-sand/60 bg-cream"
+              >
+                <div className="aspect-[4/5] animate-pulse bg-oat/60" />
+                <div className="space-y-2 p-3">
+                  <div className="h-3.5 w-3/4 animate-pulse rounded bg-oat" />
+                  <div className="h-3 w-1/2 animate-pulse rounded bg-oat/70" />
+                </div>
+              </div>
+            ))}
+          </div>
+        </main>
       </div>
     );
   }
@@ -168,5 +220,5 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
     );
   }
 
-  return <>{children({ initialData: data, onLock: handleLock })}</>;
+  return <>{children({ initialData: data, isSyncing, onLock: handleLock })}</>;
 };

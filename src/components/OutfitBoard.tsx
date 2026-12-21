@@ -38,7 +38,7 @@ const SlotTile: React.FC<{ item?: WardrobeItem; label: string }> = ({ item, labe
   );
 };
 
-export const OutfitBoard: React.FC<OutfitBoardProps> = ({ suggestion }) => {
+export const OutfitBoard: React.FC<OutfitBoardProps> = React.memo(({ suggestion }) => {
   return (
     <div className="rounded-2xl border border-sand/80 bg-cream p-3.5 shadow-cozy">
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -82,4 +82,6 @@ export const OutfitBoard: React.FC<OutfitBoardProps> = ({ suggestion }) => {
       </div>
     </div>
   );
-};
+});
+
+OutfitBoard.displayName = 'OutfitBoard';

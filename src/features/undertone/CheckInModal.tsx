@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ShieldCheck, Loader2, SunMedium, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { CameraCapture } from '../../components/CameraCapture';
+import { useToast } from '../../components/Toast';
 import { processCheckInSelfie } from '../ingestion/imageProcessor';
 import { analyzeCheckInSelfie, submitCheckIn } from '../../lib/supabase';
 import { getUndertoneBoostInfo } from './rollingScore';
@@ -17,6 +18,7 @@ export const CheckInModal: React.FC<CheckInModalProps> = ({
   recentCheckIns,
   onUpdated,
 }) => {
+  const { showToast } = useToast();
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -56,10 +58,20 @@ export const CheckInModal: React.FC<CheckInModalProps> = ({
       onUpdated(saved.profile, saved.log);
       setLastResult({ analysis, ignored: saved.ignored, sizeKB: processed.sizeKB });
       setStatus(null);
+      showToast(
+        saved.ignored
+          ? { message: 'Poor lighting detected — vote ignored.', variant: 'info' }
+          : {
+              message: `Check-in logged: ${analysis.detected_undertone} (${Math.round(analysis.confidence * 100)}%)`,
+              variant: 'success',
+            }
+      );
     } catch (err) {
       base64Payload = null;
-      setError((err as Error).message || 'Check-in failed.');
+      const msg = (err as Error).message || 'Check-in failed.';
+      setError(msg);
       setStatus(null);
+      showToast({ message: msg, variant: 'error' });
     } finally {
       base64Payload = null;
       setBusy(false);
@@ -74,7 +86,7 @@ export const CheckInModal: React.FC<CheckInModalProps> = ({
         <div>
           <p className="font-semibold text-sage">Ephemeral Selfie Analysis</p>
           <p className="mt-0.5 text-taupe">
-            Photos are resized in your browser, analyzed in memory by Gemini 2.5 Flash, and discarded
+            Photos are resized in your browser, analyzed in memory by Gemini, and discarded
             immediately. Nothing is ever stored.
           </p>
         </div>
@@ -95,7 +107,9 @@ export const CheckInModal: React.FC<CheckInModalProps> = ({
         <CameraCapture
           onCapture={handleSelfie}
           facing="user"
-          label="Mirror Selfie"
+          cameraLabel="Take Selfie"
+          galleryLabel="Gallery"
+          hint="Opens front camera directly, or pick a recent selfie"
           disabled={busy}
         />
 

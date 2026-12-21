@@ -1,37 +1,65 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Shirt, Layers, ScanFace, ShoppingBag, Plus, Lock } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Shirt, Layers, ScanFace, ShoppingBag, Plus, Lock, RefreshCw } from 'lucide-react';
 import { AuthGate } from './components/AuthGate';
 import { ItemCard } from './components/ItemCard';
+import { ConfirmDialog } from './components/ConfirmDialog';
+import { ToastProvider, useToast } from './components/Toast';
 import { AddItemModal } from './features/ingestion/AddItemModal';
 import { consumeShareTarget } from './features/ingestion/ShareHandler';
 import { OutfitSuggester } from './features/pairing/OutfitSuggester';
 import { CheckInModal } from './features/undertone/CheckInModal';
 import { NextBuyView } from './features/advisor/NextBuyView';
 import { getUndertoneBoostInfo } from './features/undertone/rollingScore';
-import { deleteItem, updateItem } from './lib/supabase';
+import { deleteItem, updateItem, writeBootstrapCache } from './lib/supabase';
 import { removeFromCache, syncItemsCache, syncPendingUploads } from './lib/syncQueue';
-import type { CheckInLog, UserProfile, WardrobeBootstrap, WardrobeItem } from './lib/types';
+import type {
+  CheckInLog,
+  ItemStatus,
+  UserProfile,
+  WardrobeBootstrap,
+  WardrobeItem,
+} from './lib/types';
 
 type TabId = 'wardrobe' | 'pair' | 'checkin' | 'buy';
+type StatusFilter = 'all' | 'owned' | 'wishlist';
 
-const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => void }> = ({
-  initialData,
-  onLock,
-}) => {
+const WardrobeShell: React.FC<{
+  initialData: WardrobeBootstrap;
+  isSyncing: boolean;
+  onLock: () => void;
+}> = ({ initialData, isSyncing, onLock }) => {
+  const { showToast } = useToast();
   const [tab, setTab] = useState<TabId>('wardrobe');
   const [profile, setProfile] = useState<UserProfile>(initialData.profile);
   const [items, setItems] = useState<WardrobeItem[]>(initialData.items);
   const [recentCheckIns, setRecentCheckIns] = useState<CheckInLog[]>(
     initialData.recentCheckIns
   );
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [busyItemId, setBusyItemId] = useState<string | null>(null);
+
   const [showAdd, setShowAdd] = useState(false);
+  const [addDefaultStatus, setAddDefaultStatus] = useState<ItemStatus>('owned');
+  const [editingItem, setEditingItem] = useState<WardrobeItem | null>(null);
   const [sharedUrl, setSharedUrl] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<WardrobeItem | null>(null);
 
-  // Mirror lightweight metadata to Dexie cache & flush offline outbox on load / reconnect
+  // Sync incoming background refresh into shell state
   useEffect(() => {
-    void syncItemsCache(initialData.items);
+    setProfile(initialData.profile);
+    setItems(initialData.items);
+    setRecentCheckIns(initialData.recentCheckIns);
+  }, [initialData]);
 
+  // Keep offline & instant-boot cache fresh whenever state changes
+  useEffect(() => {
+    writeBootstrapCache({ profile, items, recentCheckIns });
+    void syncItemsCache(items);
+  }, [profile, items, recentCheckIns]);
+
+  // Flush offline outbox on load / reconnect & handle share_target
+  useEffect(() => {
     const flush = async () => {
       const { synced } = await syncPendingUploads();
       if (synced.length > 0) {
@@ -39,73 +67,179 @@ const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => vo
           const map = new Map(synced.map((s) => [s.localId, s.item]));
           return prev.map((it) => map.get(it.id) ?? it);
         });
+        showToast({
+          message: `Synced ${synced.length} offline item${synced.length > 1 ? 's' : ''}.`,
+          variant: 'success',
+        });
       }
     };
 
     void flush();
     window.addEventListener('online', flush);
 
-    // Handle Android PWA share_target (/share?url=...&text=...)
     const incomingUrl = consumeShareTarget();
     if (incomingUrl) {
       setSharedUrl(incomingUrl);
+      setEditingItem(null);
+      setAddDefaultStatus('owned');
       setShowAdd(true);
     }
 
     return () => window.removeEventListener('online', flush);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [showToast]);
 
   const ownedItems = useMemo(() => items.filter((i) => i.status === 'owned'), [items]);
+  const wishlistItems = useMemo(() => items.filter((i) => i.status === 'wishlist'), [items]);
+
+  const statusScopedItems = useMemo(() => {
+    if (statusFilter === 'owned') return ownedItems;
+    if (statusFilter === 'wishlist') return wishlistItems;
+    return items;
+  }, [items, ownedItems, wishlistItems, statusFilter]);
+
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: statusScopedItems.length };
+    for (const item of statusScopedItems) {
+      counts[item.category] = (counts[item.category] ?? 0) + 1;
+    }
+    return counts;
+  }, [statusScopedItems]);
+
   const filteredWardrobe = useMemo(() => {
-    if (categoryFilter === 'all') return items;
-    return items.filter((i) => i.category === categoryFilter);
-  }, [items, categoryFilter]);
+    if (categoryFilter === 'all') return statusScopedItems;
+    return statusScopedItems.filter((i) => i.category === categoryFilter);
+  }, [statusScopedItems, categoryFilter]);
 
   const boostInfo = useMemo(
     () => getUndertoneBoostInfo(profile.undertone_scores),
     [profile.undertone_scores]
   );
 
-  const handleCreated = (item: WardrobeItem) => {
-    setItems((prev) => {
-      const next = [item, ...prev];
-      void syncItemsCache(next);
-      return next;
-    });
-  };
+  const openAddModal = useCallback((defaultStatus: ItemStatus = 'owned') => {
+    setEditingItem(null);
+    setSharedUrl(null);
+    setAddDefaultStatus(defaultStatus);
+    setShowAdd(true);
+  }, []);
 
-  const handleDelete = async (id: string) => {
-    try {
-      if (!id.startsWith('local-')) {
-        await deleteItem(id);
+  const openEditModal = useCallback((item: WardrobeItem) => {
+    setSharedUrl(null);
+    setEditingItem(item);
+    setShowAdd(true);
+  }, []);
+
+  const handleCreated = useCallback(
+    (item: WardrobeItem, queued = false) => {
+      setItems((prev) => [item, ...prev]);
+      if (queued) {
+        showToast({
+          message: `Saved "${item.name}" offline — will sync automatically.`,
+          variant: 'info',
+        });
+      } else if (item.status === 'wishlist') {
+        showToast({
+          message: `Added "${item.name}" to Wishlist.`,
+          variant: 'success',
+          actionLabel: 'View',
+          onAction: () => setTab('buy'),
+        });
+      } else {
+        showToast({
+          message: `Added "${item.name}" to Wardrobe.`,
+          variant: 'success',
+        });
       }
-      await removeFromCache(id);
-      setItems((prev) => prev.filter((i) => i.id !== id));
-    } catch (err) {
-      alert((err as Error).message || 'Could not delete item.');
-    }
-  };
+    },
+    [showToast]
+  );
 
-  const handleMarkOwned = async (id: string) => {
+  const handleUpdated = useCallback(
+    (updated: WardrobeItem) => {
+      setItems((prev) => prev.map((i) => (i.id === updated.id ? updated : i)));
+      showToast({
+        message: `Updated "${updated.name}".`,
+        variant: 'success',
+      });
+    },
+    [showToast]
+  );
+
+  const handleConfirmDelete = useCallback(async () => {
+    const target = pendingDelete;
+    if (!target) return;
+    setPendingDelete(null);
+
+    const prevItems = items;
+    // Optimistic removal for instant feel
+    setItems((prev) => prev.filter((i) => i.id !== target.id));
+    setBusyItemId(target.id);
+
     try {
-      const { item } = await updateItem(id, { status: 'owned' });
-      setItems((prev) => prev.map((i) => (i.id === id ? item : i)));
+      if (!target.id.startsWith('local-')) {
+        await deleteItem(target.id);
+      }
+      await removeFromCache(target.id);
+      showToast({ message: `Deleted "${target.name}".`, variant: 'success' });
     } catch (err) {
-      alert((err as Error).message || 'Could not update item.');
+      setItems(prevItems);
+      showToast({
+        message: (err as Error).message || 'Could not delete item.',
+        variant: 'error',
+      });
+    } finally {
+      setBusyItemId(null);
     }
-  };
+  }, [pendingDelete, items, showToast]);
 
-  const handleCheckInUpdated = (updatedProfile: UserProfile, log: CheckInLog) => {
+  const handleMarkOwned = useCallback(
+    async (target: WardrobeItem) => {
+      const prevItems = items;
+      // Optimistic status toggle
+      setItems((prev) =>
+        prev.map((i) => (i.id === target.id ? { ...i, status: 'owned' } : i))
+      );
+      setBusyItemId(target.id);
+
+      try {
+        const { item } = await updateItem(target.id, { status: 'owned' });
+        setItems((prev) => prev.map((i) => (i.id === target.id ? item : i)));
+        showToast({
+          message: `Moved "${item.name}" to Owned.`,
+          variant: 'success',
+        });
+      } catch (err) {
+        setItems(prevItems);
+        showToast({
+          message: (err as Error).message || 'Could not update item.',
+          variant: 'error',
+        });
+      } finally {
+        setBusyItemId(null);
+      }
+    },
+    [items, showToast]
+  );
+
+  const handleCheckInUpdated = useCallback((updatedProfile: UserProfile, log: CheckInLog) => {
     setProfile(updatedProfile);
     setRecentCheckIns((prev) => [log, ...prev].slice(0, 10));
-  };
+  }, []);
 
-  const navItems: Array<{ id: TabId; label: string; icon: React.ReactNode }> = [
+  const handleLockClick = useCallback(() => {
+    onLock();
+    showToast({ message: 'Wardrobe locked.', variant: 'info', durationMs: 2200 });
+  }, [onLock, showToast]);
+
+  const navItems: Array<{ id: TabId; label: string; icon: React.ReactNode; badge?: number }> = [
     { id: 'wardrobe', label: 'Wardrobe', icon: <Shirt className="h-5 w-5" /> },
     { id: 'pair', label: 'Pair', icon: <Layers className="h-5 w-5" /> },
     { id: 'checkin', label: 'Check-in', icon: <ScanFace className="h-5 w-5" /> },
-    { id: 'buy', label: 'Buy', icon: <ShoppingBag className="h-5 w-5" /> },
+    {
+      id: 'buy',
+      label: 'Buy',
+      icon: <ShoppingBag className="h-5 w-5" />,
+      badge: wishlistItems.length > 0 ? wishlistItems.length : undefined,
+    },
   ];
 
   return (
@@ -114,11 +248,19 @@ const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => vo
       <header className="sticky top-0 z-30 border-b border-sand/80 bg-cream/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-lg items-center justify-between px-4 py-3">
           <div>
-            <h1 className="font-display text-xl font-semibold leading-none tracking-tight text-espresso">
-              Wardrobe
-            </h1>
+            <div className="flex items-center gap-2">
+              <h1 className="font-display text-xl font-semibold leading-none tracking-tight text-espresso">
+                Wardrobe
+              </h1>
+              {isSyncing && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-oat px-2 py-0.5 text-[10px] font-medium text-taupe">
+                  <RefreshCw className="h-2.5 w-2.5 animate-spin" /> Syncing
+                </span>
+              )}
+            </div>
             <p className="mt-1 text-[11px] text-taupe">
-              {ownedItems.length} owned ·{' '}
+              {ownedItems.length} owned
+              {wishlistItems.length > 0 ? ` · ${wishlistItems.length} wishlist` : ''} ·{' '}
               {boostInfo.dominant
                 ? `${boostInfo.dominant} (+${boostInfo.boostPercent}%)`
                 : 'undertone pending'}
@@ -127,17 +269,17 @@ const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => vo
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setShowAdd(true)}
+              onClick={() => openAddModal('owned')}
               className="flex items-center gap-1 rounded-xl bg-cognac px-3.5 py-2 text-xs font-semibold text-cream shadow-sm transition hover:bg-cognac-dark active:scale-[0.98]"
             >
               <Plus className="h-4 w-4" /> Add
             </button>
             <button
               type="button"
-              onClick={onLock}
+              onClick={handleLockClick}
               title="Lock Wardrobe"
               aria-label="Lock Wardrobe"
-              className="rounded-xl border border-sand bg-cream p-2 text-taupe transition hover:bg-oat hover:text-espresso"
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-sand bg-cream text-taupe transition hover:bg-oat hover:text-espresso active:scale-95"
             >
               <Lock className="h-4 w-4" />
             </button>
@@ -148,22 +290,54 @@ const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => vo
       {/* Main content */}
       <main className="mx-auto max-w-lg px-4 py-4">
         {tab === 'wardrobe' && (
-          <div className="space-y-3.5">
-            <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
-              {['all', 'top', 'bottom', 'footwear', 'layer'].map((cat) => (
+          <div className="space-y-3">
+            {/* Status filter */}
+            <div className="grid grid-cols-3 gap-1 rounded-xl bg-oat/75 p-1">
+              {(
+                [
+                  { id: 'all', label: `All (${items.length})` },
+                  { id: 'owned', label: `Owned (${ownedItems.length})` },
+                  { id: 'wishlist', label: `Wishlist (${wishlistItems.length})` },
+                ] as const
+              ).map((opt) => (
                 <button
-                  key={cat}
+                  key={opt.id}
                   type="button"
-                  onClick={() => setCategoryFilter(cat)}
-                  className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium capitalize transition ${
-                    categoryFilter === cat
-                      ? 'bg-espresso text-cream shadow-sm'
-                      : 'border border-sand bg-cream text-taupe hover:border-clay hover:text-espresso'
+                  onClick={() => {
+                    setStatusFilter(opt.id);
+                    setCategoryFilter('all');
+                  }}
+                  className={`rounded-lg py-1.5 text-[11px] font-semibold transition ${
+                    statusFilter === opt.id
+                      ? 'bg-cream text-espresso shadow-sm'
+                      : 'text-taupe hover:text-espresso'
                   }`}
                 >
-                  {cat}
+                  {opt.label}
                 </button>
               ))}
+            </div>
+
+            {/* Category filter chips */}
+            <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
+              {['all', 'top', 'bottom', 'footwear', 'layer'].map((cat) => {
+                const count = categoryCounts[cat] ?? 0;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setCategoryFilter(cat)}
+                    className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-medium capitalize transition ${
+                      categoryFilter === cat
+                        ? 'bg-espresso text-cream shadow-sm'
+                        : 'border border-sand bg-cream text-taupe hover:border-clay hover:text-espresso'
+                    }`}
+                  >
+                    {cat}
+                    {count > 0 ? ` (${count})` : ''}
+                  </button>
+                );
+              })}
             </div>
 
             {filteredWardrobe.length === 0 ? (
@@ -173,18 +347,22 @@ const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => vo
                 </div>
                 <div>
                   <p className="font-display text-base font-semibold text-espresso">
-                    Your rack is empty
+                    {items.length === 0
+                      ? 'Your rack is empty'
+                      : `No ${statusFilter === 'all' ? '' : `${statusFilter} `}${categoryFilter === 'all' ? 'items' : `${categoryFilter}s`} here`}
                   </p>
                   <p className="mt-0.5 text-xs text-taupe">
-                    Tap Add to snap a garment or paste a shopping link.
+                    {items.length === 0
+                      ? 'Tap Add to snap a garment or paste a shopping link.'
+                      : 'Try another filter or add a new item.'}
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setShowAdd(true)}
+                  onClick={() => openAddModal(statusFilter === 'wishlist' ? 'wishlist' : 'owned')}
                   className="rounded-xl bg-cognac px-4 py-2 text-xs font-semibold text-cream shadow-sm hover:bg-cognac-dark"
                 >
-                  + Add First Item
+                  {statusFilter === 'wishlist' ? '+ Add Wishlist Item' : '+ Add Item'}
                 </button>
               </div>
             ) : (
@@ -194,8 +372,10 @@ const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => vo
                     key={item.id}
                     item={item}
                     targetInseam={profile.target_inseam}
-                    onDelete={handleDelete}
+                    busy={busyItemId === item.id}
+                    onDelete={setPendingDelete}
                     onMarkOwned={handleMarkOwned}
+                    onEdit={openEditModal}
                   />
                 ))}
               </div>
@@ -217,15 +397,21 @@ const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => vo
           <NextBuyView
             items={items}
             profile={profile}
-            onItemCreated={handleCreated}
+            busyItemId={busyItemId}
+            onItemCreated={(item) => handleCreated(item, false)}
+            onAddWishlist={() => openAddModal('wishlist')}
             onMarkOwned={handleMarkOwned}
-            onDelete={handleDelete}
+            onDelete={setPendingDelete}
+            onEdit={openEditModal}
           />
         )}
       </main>
 
       {/* Bottom 4-Tab Nav */}
-      <nav className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-sand/90 bg-cream/95 backdrop-blur-md">
+      <nav
+        aria-label="Primary navigation"
+        className="safe-bottom fixed inset-x-0 bottom-0 z-30 border-t border-sand/90 bg-cream/95 backdrop-blur-md"
+      >
         <div className="mx-auto grid max-w-lg grid-cols-4 px-2">
           {navItems.map((nav) => {
             const active = tab === nav.id;
@@ -233,6 +419,7 @@ const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => vo
               <button
                 key={nav.id}
                 type="button"
+                aria-current={active ? 'page' : undefined}
                 onClick={() => setTab(nav.id)}
                 className={`relative flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-medium transition ${
                   active ? 'text-cognac' : 'text-clay hover:text-espresso'
@@ -241,7 +428,14 @@ const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => vo
                 {active && (
                   <span className="absolute top-0 h-0.5 w-8 rounded-full bg-cognac" />
                 )}
-                {nav.icon}
+                <span className="relative">
+                  {nav.icon}
+                  {nav.badge !== undefined && (
+                    <span className="absolute -right-2 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-ochre px-1 text-[9px] font-bold text-cream">
+                      {nav.badge}
+                    </span>
+                  )}
+                </span>
                 <span>{nav.label}</span>
               </button>
             );
@@ -254,10 +448,29 @@ const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => vo
         onClose={() => {
           setShowAdd(false);
           setSharedUrl(null);
+          setEditingItem(null);
         }}
-        onCreated={(item) => handleCreated(item)}
+        onCreated={handleCreated}
+        onUpdated={handleUpdated}
         profile={profile}
+        existingItems={items}
         initialUrl={sharedUrl}
+        defaultStatus={addDefaultStatus}
+        editingItem={editingItem}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title="Delete item?"
+        description={
+          pendingDelete
+            ? `Remove "${pendingDelete.name}" permanently from your wardrobe? This cannot be undone.`
+            : ''
+        }
+        confirmLabel="Delete"
+        destructive
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={() => void handleConfirmDelete()}
       />
     </div>
   );
@@ -265,10 +478,12 @@ const WardrobeShell: React.FC<{ initialData: WardrobeBootstrap; onLock: () => vo
 
 export default function App() {
   return (
-    <AuthGate>
-      {({ initialData, onLock }) => (
-        <WardrobeShell initialData={initialData} onLock={onLock} />
-      )}
-    </AuthGate>
+    <ToastProvider>
+      <AuthGate>
+        {({ initialData, isSyncing, onLock }) => (
+          <WardrobeShell initialData={initialData} isSyncing={isSyncing} onLock={onLock} />
+        )}
+      </AuthGate>
+    </ToastProvider>
   );
 }

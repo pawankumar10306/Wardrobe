@@ -1,9 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, Link as LinkIcon, Camera, Loader2, AlertTriangle, Scissors, Upload } from 'lucide-react';
-import { CameraCapture } from '../../components/CameraCapture';
-import { tagItemImage } from '../../lib/supabase';
-import { getCachedItems, saveItemWithOfflineQueue } from '../../lib/syncQueue';
 import {
+  X,
+  Link as LinkIcon,
+  Camera,
+  Loader2,
+  AlertTriangle,
+  Scissors,
+  Upload,
+  CheckCircle2,
+  Sparkles,
+} from 'lucide-react';
+import { CameraCapture } from '../../components/CameraCapture';
+import { tagItemImage, updateItem } from '../../lib/supabase';
+import { saveItemWithOfflineQueue } from '../../lib/syncQueue';
+import {
+  prepareFastPreviewImage,
   processCheckInSelfie,
   processWardrobeItemImage,
   type ProcessedImage,
@@ -16,31 +27,80 @@ interface AddItemModalProps {
   open: boolean;
   onClose: () => void;
   onCreated: (item: WardrobeItem, queued: boolean) => void;
+  onUpdated?: (item: WardrobeItem) => void;
   profile: UserProfile;
+  existingItems: WardrobeItem[];
   initialUrl?: string | null;
+  defaultStatus?: ItemStatus;
+  editingItem?: WardrobeItem | null;
 }
 
 const OCCASIONS = ['casual', 'smart_casual', 'formal', 'ethnic', 'sporty'];
+const COLOR_SUGGESTIONS = [
+  'white',
+  'cream',
+  'beige',
+  'light_blue',
+  'navy',
+  'indigo',
+  'olive',
+  'charcoal',
+  'grey',
+  'black',
+  'khaki',
+  'brown',
+  'maroon',
+];
+const FIT_SUGGESTIONS = [
+  'slim_tapered',
+  'straight',
+  'slim',
+  'regular',
+  'relaxed',
+  'oversized',
+  'baggy',
+];
+const RISE_SUGGESTIONS = ['low_rise', 'mid_rise', 'high_rise'];
+const SUB_CATEGORY_SUGGESTIONS: Record<ItemCategory, string[]> = {
+  top: ['shirt', 'tshirt', 'polo', 'henley', 'kurta', 'sweater'],
+  bottom: ['jeans', 'chinos', 'trousers', 'shorts', 'joggers'],
+  footwear: ['sneakers', 'formal_shoes', 'loafers', 'boots', 'sandals'],
+  layer: ['jacket', 'overshirt', 'blazer', 'hoodie', 'cardigan'],
+};
+
+type StepState = 'idle' | 'working' | 'done' | 'skipped' | 'error';
 
 export const AddItemModal: React.FC<AddItemModalProps> = ({
   open,
   onClose,
   onCreated,
+  onUpdated,
   profile,
+  existingItems,
   initialUrl,
+  defaultStatus = 'owned',
+  editingItem = null,
 }) => {
+  const isEditing = Boolean(editingItem);
   const [mode, setMode] = useState<'camera' | 'url'>('camera');
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [fetchingUrl, setFetchingUrl] = useState(false);
+
+  // Independent parallel pipeline states for fast perceived speed
+  const [tagState, setTagState] = useState<StepState>('idle');
+  const [cutoutState, setCutoutState] = useState<StepState>('idle');
+  const [cutoutStage, setCutoutStage] = useState<string>('Cutout');
+  const jobIdRef = useRef(0);
+  const skipCutoutRef = useRef(false);
 
   const [processed, setProcessed] = useState<ProcessedImage | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
 
   const [urlInput, setUrlInput] = useState('');
   const [scrapeBlocked, setScrapeBlocked] = useState(false);
   const screenshotInputRef = useRef<HTMLInputElement | null>(null);
-
   const [duplicateMatch, setDuplicateMatch] = useState<WardrobeItem | null>(null);
 
   const [name, setName] = useState('');
@@ -55,7 +115,100 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   const [imageUrl, setImageUrl] = useState('');
   const [sourceUrl, setSourceUrl] = useState('');
   const [occasion, setOccasion] = useState<string[]>(['casual']);
-  const [itemStatus, setItemStatus] = useState<ItemStatus>('owned');
+  const [itemStatus, setItemStatus] = useState<ItemStatus>(defaultStatus);
+
+  const setPreviewObjectUrl = (url: string | null) => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+    }
+    previewUrlRef.current = url;
+    setPreviewUrl(url);
+  };
+
+  const resetForm = (nextStatus: ItemStatus = defaultStatus) => {
+    jobIdRef.current += 1;
+    skipCutoutRef.current = false;
+    setPreviewObjectUrl(null);
+    setProcessed(null);
+    setMode('camera');
+    setTagState('idle');
+    setCutoutState('idle');
+    setCutoutStage('Cutout');
+    setFetchingUrl(false);
+    setSaving(false);
+    setUrlInput('');
+    setScrapeBlocked(false);
+    setDuplicateMatch(null);
+    setName('');
+    setCategory('top');
+    setSubCategory('shirt');
+    setColor('white');
+    setHexColor('');
+    setFit('');
+    setRise('');
+    setInseamIn('');
+    setPrice('');
+    setImageUrl('');
+    setSourceUrl('');
+    setOccasion(['casual']);
+    setItemStatus(nextStatus);
+    setError(null);
+  };
+
+  // Sync form when opening for edit vs create
+  useEffect(() => {
+    if (!open) return;
+    if (editingItem) {
+      jobIdRef.current += 1;
+      setPreviewObjectUrl(null);
+      setProcessed(null);
+      setTagState('idle');
+      setCutoutState('idle');
+      setError(null);
+      setDuplicateMatch(null);
+      setName(editingItem.name);
+      setCategory(editingItem.category);
+      setSubCategory(editingItem.sub_category);
+      setColor(editingItem.color);
+      setHexColor(editingItem.hex_color ?? '');
+      setFit(editingItem.fit ?? '');
+      setRise(editingItem.rise ?? '');
+      setInseamIn(editingItem.inseam_in != null ? String(editingItem.inseam_in) : '');
+      setPrice(editingItem.price != null ? String(editingItem.price) : '');
+      setImageUrl(editingItem.image_url ?? '');
+      setSourceUrl(editingItem.source_url ?? '');
+      setOccasion(editingItem.occasion?.length ? editingItem.occasion : ['casual']);
+      setItemStatus(editingItem.status);
+    } else {
+      resetForm(defaultStatus);
+      if (initialUrl) {
+        setMode('url');
+        setUrlInput(initialUrl);
+        void runUrlImport(initialUrl);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, editingItem?.id, defaultStatus, initialUrl]);
+
+  // Cleanup object URL on unmount
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    };
+  }, []);
+
+  // Close on Escape
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !saving) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, saving, onClose]);
 
   const liveEval = useMemo(() => {
     return evaluateSuitability(
@@ -73,12 +226,13 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     );
   }, [name, category, subCategory, color, fit, rise, inseamIn, price, profile]);
 
+  const isBusyProcessing = tagState === 'working' || cutoutState === 'working';
+
   const runUrlImport = async (rawUrl: string) => {
     if (!rawUrl.trim()) return;
-    setBusy(true);
+    setFetchingUrl(true);
     setError(null);
     setScrapeBlocked(false);
-    setStatusMsg('Fetching lean product details…');
     try {
       const scraped = await importProductFromUrl(rawUrl);
       setSourceUrl(scraped.source_url);
@@ -94,56 +248,20 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       setSubCategory(scraped.sub_category);
       if (!scraped.ok) {
         setScrapeBlocked(true);
-        setStatusMsg(null);
-      } else {
-        setStatusMsg(scraped.note || `Imported from ${scraped.merchant}`);
       }
     } catch (err) {
       setError((err as Error).message || 'URL import failed.');
       setScrapeBlocked(true);
-      setStatusMsg(null);
     } finally {
-      setBusy(false);
+      setFetchingUrl(false);
     }
   };
-
-  useEffect(() => {
-    if (open && initialUrl) {
-      setMode('url');
-      setUrlInput(initialUrl);
-      void runUrlImport(initialUrl);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, initialUrl]);
 
   if (!open) return null;
 
-  const resetForm = () => {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setProcessed(null);
-    setPreviewUrl(null);
-    setUrlInput('');
-    setScrapeBlocked(false);
-    setDuplicateMatch(null);
-    setName('');
-    setCategory('top');
-    setSubCategory('shirt');
-    setColor('white');
-    setHexColor('');
-    setFit('');
-    setRise('');
-    setInseamIn('');
-    setPrice('');
-    setImageUrl('');
-    setSourceUrl('');
-    setOccasion(['casual']);
-    setItemStatus('owned');
-    setError(null);
-    setStatusMsg(null);
-  };
-
   const handleClose = () => {
-    resetForm();
+    if (saving) return;
+    jobIdRef.current += 1;
     onClose();
   };
 
@@ -160,25 +278,74 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     if (tagged.occasion?.length) setOccasion(tagged.occasion);
   };
 
+  /**
+   * Parallel camera pipeline:
+   * 1. Fast resize (~100ms) → show preview immediately
+   * 2. Run AI auto-tagging (Gemini 3.5 Flash-Lite, MINIMAL thinking) in parallel with
+   *    pre-resized background removal so fields populate in ~1-2s instead of waiting for WASM cutout.
+   */
   const handleCameraCapture = async (file: File) => {
-    setBusy(true);
+    const jobId = ++jobIdRef.current;
+    skipCutoutRef.current = false;
     setError(null);
-    try {
-      const result = await processWardrobeItemImage(file, (stage) => setStatusMsg(stage));
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-      setProcessed(result);
-      setPreviewUrl(URL.createObjectURL(result.blob));
+    setDuplicateMatch(null);
+    setTagState('working');
+    setCutoutState('working');
+    setCutoutStage('Removing bg…');
 
-      setStatusMsg('Auto-tagging with Gemini 2.5 Flash…');
-      const tagged = await tagItemImage(result.base64, result.mimeType);
-      applyTaggedDraft(tagged);
-      setStatusMsg(`Ready (${result.sizeKB} KB · ${result.width}×${result.height}px)`);
+    let fastImage: ProcessedImage;
+    try {
+      fastImage = await prepareFastPreviewImage(file);
+      if (jobId !== jobIdRef.current) return;
+      setProcessed(fastImage);
+      setPreviewObjectUrl(URL.createObjectURL(fastImage.blob));
     } catch (err) {
-      setError((err as Error).message || 'Could not process image.');
-      setStatusMsg(null);
-    } finally {
-      setBusy(false);
+      if (jobId !== jobIdRef.current) return;
+      setTagState('error');
+      setCutoutState('error');
+      setError((err as Error).message || 'Could not read image.');
+      return;
     }
+
+    // Fire AI tagging immediately in parallel with background removal
+    const tagPromise = tagItemImage(fastImage.base64, fastImage.mimeType)
+      .then((tagged) => {
+        if (jobId !== jobIdRef.current) return;
+        applyTaggedDraft(tagged);
+        setTagState('done');
+      })
+      .catch((err) => {
+        if (jobId !== jobIdRef.current) return;
+        setTagState('error');
+        setError((err as Error).message || 'Auto-tagging failed — you can still fill fields manually.');
+      });
+
+    const cutoutPromise = processWardrobeItemImage(file, (stage) => {
+      if (jobId === jobIdRef.current && !skipCutoutRef.current) {
+        setCutoutStage(stage);
+      }
+    })
+      .then((cutout) => {
+        if (jobId !== jobIdRef.current || skipCutoutRef.current) return;
+        setProcessed(cutout);
+        setPreviewObjectUrl(URL.createObjectURL(cutout.blob));
+        setCutoutState('done');
+        setCutoutStage('Cutout ready');
+      })
+      .catch(() => {
+        if (jobId !== jobIdRef.current || skipCutoutRef.current) return;
+        // Keep the fast compressed photo gracefully if bg removal fails
+        setCutoutState('skipped');
+        setCutoutStage('Using original');
+      });
+
+    await Promise.allSettled([tagPromise, cutoutPromise]);
+  };
+
+  const handleSkipCutout = () => {
+    skipCutoutRef.current = true;
+    setCutoutState('skipped');
+    setCutoutStage('Using original');
   };
 
   const handleScreenshotFallback = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -186,32 +353,28 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     e.target.value = '';
     if (!file) return;
 
-    setBusy(true);
+    const jobId = ++jobIdRef.current;
     setError(null);
-    setStatusMsg('Compressing screenshot (1024px, quality 0.75)…');
+    setTagState('working');
+    setCutoutState('idle');
     try {
       const compressed = await processCheckInSelfie(file);
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      if (jobId !== jobIdRef.current) return;
       setProcessed(compressed);
-      setPreviewUrl(URL.createObjectURL(compressed.blob));
+      setPreviewObjectUrl(URL.createObjectURL(compressed.blob));
 
-      setStatusMsg('Tagging screenshot with Gemini 2.5 Flash…');
       const tagged = await tagItemImage(compressed.base64, compressed.mimeType, {
         sourceUrl: sourceUrl || urlInput || undefined,
       });
+      if (jobId !== jobIdRef.current) return;
       applyTaggedDraft(tagged);
       setScrapeBlocked(false);
-      setStatusMsg(`Auto-tagged from screenshot (${compressed.sizeKB} KB)`);
+      setTagState('done');
     } catch (err) {
+      if (jobId !== jobIdRef.current) return;
+      setTagState('error');
       setError((err as Error).message || 'Screenshot tagging failed.');
-      setStatusMsg(null);
-    } finally {
-      setBusy(false);
     }
-  };
-
-  const handleScrapeUrl = () => {
-    void runUrlImport(urlInput);
   };
 
   const toggleOccasion = (occ: string) => {
@@ -221,39 +384,49 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   };
 
   const persistItem = async () => {
-    setBusy(true);
+    setSaving(true);
     setError(null);
     setDuplicateMatch(null);
-    setStatusMsg('Saving item…');
+
+    const payloadBase = {
+      name: name.trim(),
+      category,
+      sub_category: subCategory.trim().toLowerCase() || 'general',
+      color: color.trim().toLowerCase() || 'neutral',
+      hex_color: /^#[0-9a-fA-F]{6}$/.test(hexColor.trim()) ? hexColor.trim().toUpperCase() : null,
+      fit: fit.trim().toLowerCase() || null,
+      rise: category === 'bottom' ? rise.trim().toLowerCase() || null : null,
+      inseam_in: category === 'bottom' && inseamIn ? Number(inseamIn) : null,
+      occasion: occasion.length > 0 ? occasion : ['casual'],
+      price: price ? Number(price) : null,
+      status: itemStatus,
+    };
+
     try {
+      if (editingItem) {
+        const { item } = await updateItem(editingItem.id, payloadBase);
+        onUpdated?.(item);
+        onClose();
+        return;
+      }
+
       const hasProcessedUpload = Boolean(processed);
       const { item, queued } = await saveItemWithOfflineQueue(
         {
-          name: name.trim(),
-          category,
-          sub_category: subCategory.trim() || 'general',
-          color: color.trim().toLowerCase() || 'neutral',
-          hex_color: /^#[0-9a-fA-F]{6}$/.test(hexColor.trim()) ? hexColor.trim().toUpperCase() : null,
-          fit: fit.trim().toLowerCase() || null,
-          rise: rise.trim().toLowerCase() || null,
-          inseam_in: inseamIn ? Number(inseamIn) : null,
-          occasion: occasion.length > 0 ? occasion : ['casual'],
+          ...payloadBase,
           imageBase64: hasProcessedUpload ? processed?.base64 : undefined,
           mimeType: hasProcessedUpload ? processed?.mimeType : undefined,
           image_url: !hasProcessedUpload && imageUrl ? imageUrl : undefined,
           source_url: sourceUrl || undefined,
-          price: price ? Number(price) : null,
-          status: itemStatus,
         },
         processed?.blob ?? null
       );
       onCreated(item, queued);
-      handleClose();
+      onClose();
     } catch (err) {
       setError((err as Error).message || 'Failed to save item.');
-      setStatusMsg(null);
     } finally {
-      setBusy(false);
+      setSaving(false);
     }
   };
 
@@ -264,11 +437,12 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       return;
     }
 
-    const cached = await getCachedItems();
-    const dup = findDuplicateOwnedItem({ sub_category: subCategory, color }, cached);
-    if (dup && !duplicateMatch) {
-      setDuplicateMatch(dup);
-      return;
+    if (!editingItem && itemStatus === 'owned') {
+      const dup = findDuplicateOwnedItem({ sub_category: subCategory, color }, existingItems);
+      if (dup && !duplicateMatch) {
+        setDuplicateMatch(dup);
+        return;
+      }
     }
 
     await persistItem();
@@ -277,320 +451,517 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   const inputClass =
     'w-full rounded-xl border border-sand bg-linen/70 px-3 py-2 text-xs outline-none transition focus:border-cognac focus:bg-cream';
 
+  const statusPillClass = (state: StepState) =>
+    state === 'done'
+      ? 'bg-sage-soft text-sage'
+      : state === 'working'
+        ? 'bg-oat text-espresso'
+        : state === 'error'
+          ? 'bg-rust-soft text-rust'
+          : 'bg-linen text-taupe';
+
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-espresso/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4">
-      <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-sand bg-cream p-5 shadow-cozy-lg sm:rounded-3xl">
-        <div className="mb-4 flex items-center justify-between">
-          <h2 className="font-display text-lg font-semibold text-espresso">Add Wardrobe Item</h2>
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-espresso/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="add-item-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleClose();
+      }}
+    >
+      <div className="sheet-enter flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-sand bg-cream shadow-cozy-lg sm:rounded-3xl">
+        {/* Sticky Header */}
+        <div className="flex items-center justify-between border-b border-sand/60 px-5 py-3.5">
+          <div>
+            <h2
+              id="add-item-modal-title"
+              className="font-display text-lg font-semibold leading-tight text-espresso"
+            >
+              {isEditing ? 'Edit Item' : 'Add Wardrobe Item'}
+            </h2>
+            {!isEditing && (
+              <p className="text-[11px] text-taupe">
+                Auto-tags in parallel while the cutout finishes
+              </p>
+            )}
+          </div>
           <button
             type="button"
             onClick={handleClose}
-            className="rounded-full p-1.5 text-clay transition hover:bg-oat hover:text-espresso"
+            disabled={saving}
+            aria-label="Close modal"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-clay transition hover:bg-oat hover:text-espresso disabled:opacity-50"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        {/* Mode toggle */}
-        <div className="mb-4 grid grid-cols-2 gap-1 rounded-xl bg-oat/80 p-1">
-          <button
-            type="button"
-            onClick={() => setMode('camera')}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
-              mode === 'camera' ? 'bg-cream text-espresso shadow-sm' : 'text-taupe'
-            }`}
-          >
-            <Camera className="h-3.5 w-3.5" /> Camera Cutout
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('url')}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
-              mode === 'url' ? 'bg-cream text-espresso shadow-sm' : 'text-taupe'
-            }`}
-          >
-            <LinkIcon className="h-3.5 w-3.5" /> Shopping URL
-          </button>
-        </div>
-
-        {mode === 'camera' ? (
-          <div className="mb-4 space-y-3">
-            <CameraCapture
-              onCapture={handleCameraCapture}
-              facing="environment"
-              label="Capture Item"
-              disabled={busy}
-            />
-            {previewUrl && (
-              <div className="flex items-center gap-3 rounded-xl border border-sand/60 bg-linen/80 p-2.5">
-                <img
-                  src={previewUrl}
-                  alt="Cutout preview"
-                  className="h-16 w-16 rounded-lg bg-cream object-contain p-1"
-                />
-                <div className="text-xs text-taupe">
-                  <p className="font-semibold text-espresso">WebP Cutout Ready</p>
-                  <p className="tabular-nums">
-                    {processed?.sizeKB} KB · {processed?.width}×{processed?.height}px
-                  </p>
-                </div>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="mb-4 space-y-2">
-            <div className="flex gap-2">
-              <input
-                type="url"
-                value={urlInput}
-                onChange={(e) => setUrlInput(e.target.value)}
-                placeholder="Paste Myntra / Ajio / Zudio / Amazon link"
-                className={`flex-1 ${inputClass}`}
-              />
-              <button
-                type="button"
-                onClick={handleScrapeUrl}
-                disabled={busy || !urlInput.trim()}
-                className="shrink-0 rounded-xl bg-espresso px-3.5 py-2 text-xs font-semibold text-cream transition hover:bg-cognac disabled:opacity-50"
-              >
-                Fetch
-              </button>
-            </div>
-            {scrapeBlocked && (
-              <div className="space-y-2 rounded-xl border border-ochre/30 bg-ochre-soft p-3 text-xs text-ochre">
-                <p>
-                  Couldn&apos;t read this link automatically. Upload a screenshot of the product
-                  page to auto-tag it.
-                </p>
-                <input
-                  ref={screenshotInputRef}
-                  type="file"
-                  accept="image/*"
-                  onChange={handleScreenshotFallback}
-                  className="hidden"
-                />
+        {/* Scrollable Body */}
+        <form id="wardrobe-item-form" onSubmit={handleSave} className="flex-1 overflow-y-auto px-5 py-4">
+          {!isEditing && (
+            <>
+              {/* Mode toggle */}
+              <div className="mb-3.5 grid grid-cols-2 gap-1 rounded-xl bg-oat/80 p-1">
                 <button
                   type="button"
-                  disabled={busy}
-                  onClick={() => screenshotInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-ochre px-3 py-1.5 text-[11px] font-semibold text-cream hover:opacity-90 disabled:opacity-50"
+                  onClick={() => setMode('camera')}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+                    mode === 'camera' ? 'bg-cream text-espresso shadow-sm' : 'text-taupe'
+                  }`}
                 >
-                  <Upload className="h-3.5 w-3.5" /> Upload Screenshot
+                  <Camera className="h-3.5 w-3.5" /> Photo / Cutout
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('url')}
+                  className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
+                    mode === 'url' ? 'bg-cream text-espresso shadow-sm' : 'text-taupe'
+                  }`}
+                >
+                  <LinkIcon className="h-3.5 w-3.5" /> Shopping URL
                 </button>
               </div>
-            )}
-            {(previewUrl || imageUrl) && (
-              <div className="flex items-center gap-3 rounded-xl border border-sand/60 bg-linen/80 p-2">
-                <img
-                  src={previewUrl || imageUrl}
-                  alt="Product preview"
-                  className="h-14 w-14 rounded-lg bg-cream object-contain"
-                />
-                <p className="line-clamp-2 text-[11px] text-taupe">
-                  {previewUrl ? `Screenshot ready (${processed?.sizeKB} KB)` : 'Product image linked'}
-                </p>
+
+              {mode === 'camera' ? (
+                <div className="mb-3.5 space-y-2.5">
+                  <CameraCapture
+                    onCapture={handleCameraCapture}
+                    facing="environment"
+                    cameraLabel={previewUrl ? 'Retake Photo' : 'Take Photo'}
+                    galleryLabel="Gallery"
+                    hint="Use rear camera for garments, or pick a saved image"
+                    disabled={saving}
+                  />
+                  {previewUrl && (
+                    <div className="flex items-center gap-3 rounded-xl border border-sand/70 bg-linen/80 p-2.5">
+                      <img
+                        src={previewUrl}
+                        alt="Item preview"
+                        className="h-16 w-16 shrink-0 rounded-lg bg-cream object-contain p-1"
+                      />
+                      <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusPillClass(tagState)}`}
+                          >
+                            {tagState === 'working' && <Loader2 className="h-2.5 w-2.5 animate-spin" />}
+                            {tagState === 'done' && <CheckCircle2 className="h-2.5 w-2.5" />}
+                            {tagState === 'working'
+                              ? 'AI tagging…'
+                              : tagState === 'done'
+                                ? 'Tagged'
+                                : tagState === 'error'
+                                  ? 'Tag failed'
+                                  : 'Ready'}
+                          </span>
+                          {cutoutState !== 'idle' && (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusPillClass(cutoutState)}`}
+                            >
+                              {cutoutState === 'working' && (
+                                <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                              )}
+                              {cutoutState === 'done' && <CheckCircle2 className="h-2.5 w-2.5" />}
+                              {cutoutStage}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-taupe">
+                          <span className="tabular-nums">
+                            {processed?.sizeKB} KB · {processed?.width}×{processed?.height}px
+                          </span>
+                          {cutoutState === 'working' && (
+                            <button
+                              type="button"
+                              onClick={handleSkipCutout}
+                              className="font-semibold text-cognac underline underline-offset-2 hover:text-cognac-dark"
+                            >
+                              Skip cutout
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="mb-3.5 space-y-2">
+                  <div className="flex gap-2">
+                    <input
+                      type="url"
+                      value={urlInput}
+                      onChange={(e) => setUrlInput(e.target.value)}
+                      placeholder="Paste Myntra / Ajio / Zudio / Amazon link"
+                      className={`flex-1 ${inputClass}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void runUrlImport(urlInput)}
+                      disabled={fetchingUrl || !urlInput.trim()}
+                      className="flex shrink-0 items-center gap-1.5 rounded-xl bg-espresso px-3.5 py-2 text-xs font-semibold text-cream transition hover:bg-cognac disabled:opacity-50"
+                    >
+                      {fetchingUrl ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : 'Fetch'}
+                    </button>
+                  </div>
+                  {scrapeBlocked && (
+                    <div className="space-y-2 rounded-xl border border-ochre/30 bg-ochre-soft p-3 text-xs text-ochre">
+                      <p>
+                        Couldn&apos;t read this link automatically. Upload a screenshot to auto-tag
+                        with AI.
+                      </p>
+                      <input
+                        ref={screenshotInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleScreenshotFallback}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        disabled={tagState === 'working'}
+                        onClick={() => screenshotInputRef.current?.click()}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-ochre px-3 py-1.5 text-[11px] font-semibold text-cream hover:opacity-90 disabled:opacity-50"
+                      >
+                        {tagState === 'working' ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="h-3.5 w-3.5" />
+                        )}
+                        Upload Screenshot
+                      </button>
+                    </div>
+                  )}
+                  {(previewUrl || imageUrl) && (
+                    <div className="flex items-center gap-3 rounded-xl border border-sand/60 bg-linen/80 p-2">
+                      <img
+                        src={previewUrl || imageUrl}
+                        alt="Product preview"
+                        className="h-14 w-14 rounded-lg bg-cream object-contain"
+                      />
+                      <p className="line-clamp-2 text-[11px] text-taupe">
+                        {previewUrl
+                          ? `Screenshot ready (${processed?.sizeKB} KB)`
+                          : 'Product image linked'}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+
+          {isEditing && imageUrl && (
+            <div className="mb-3.5 flex items-center gap-3 rounded-xl border border-sand/60 bg-linen/80 p-2.5">
+              <img
+                src={imageUrl}
+                alt={name || 'Item'}
+                className="h-14 w-14 shrink-0 rounded-lg bg-cream object-contain p-1"
+              />
+              <div className="text-[11px] text-taupe">
+                <p className="font-semibold text-espresso">Update details</p>
+                <p>Changes save directly to your wardrobe.</p>
               </div>
-            )}
-          </div>
-        )}
-
-        {statusMsg && (
-          <div className="mb-3 flex items-center gap-2 rounded-xl bg-sage-soft px-3 py-2 text-xs text-sage">
-            {busy && <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />}
-            <span>{statusMsg}</span>
-          </div>
-        )}
-        {error && (
-          <div className="mb-3 rounded-xl border border-rust/20 bg-rust-soft px-3 py-2 text-xs text-rust">
-            {error}
-          </div>
-        )}
-
-        <form onSubmit={handleSave} className="space-y-3">
-          <div>
-            <label className="mb-1 block text-[11px] font-medium text-taupe">Name</label>
-            <input
-              type="text"
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="e.g. Olive Slim Linen Shirt"
-              className="w-full rounded-xl border border-sand bg-linen/70 px-3 py-2 text-sm outline-none transition focus:border-cognac focus:bg-cream"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-taupe">Category</label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value as ItemCategory)}
-                className={inputClass}
-              >
-                <option value="top">Top</option>
-                <option value="bottom">Bottom</option>
-                <option value="footwear">Footwear</option>
-                <option value="layer">Layer</option>
-              </select>
             </div>
+          )}
+
+          {error && (
+            <div className="mb-3 rounded-xl border border-rust/20 bg-rust-soft px-3 py-2 text-xs text-rust">
+              {error}
+            </div>
+          )}
+
+          <div className="space-y-3">
+            {/* Status segmented pill */}
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-taupe">Sub-category</label>
+              <label className="mb-1 block text-[11px] font-medium text-taupe">Save as</label>
+              <div className="grid grid-cols-2 gap-1 rounded-xl bg-oat/80 p-1">
+                {(['owned', 'wishlist'] as const).map((status) => (
+                  <button
+                    key={status}
+                    type="button"
+                    onClick={() => setItemStatus(status)}
+                    className={`rounded-lg py-1.5 text-xs font-semibold capitalize transition ${
+                      itemStatus === status
+                        ? status === 'wishlist'
+                          ? 'bg-ochre text-cream shadow-sm'
+                          : 'bg-espresso text-cream shadow-sm'
+                        : 'text-taupe hover:text-espresso'
+                    }`}
+                  >
+                    {status}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="item-name" className="mb-1 block text-[11px] font-medium text-taupe">
+                Name
+              </label>
               <input
+                id="item-name"
                 type="text"
-                value={subCategory}
-                onChange={(e) => setSubCategory(e.target.value)}
-                placeholder="shirt / jeans / chinos"
-                className={inputClass}
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. Olive Slim Linen Shirt"
+                className="w-full rounded-xl border border-sand bg-linen/70 px-3 py-2 text-sm outline-none transition focus:border-cognac focus:bg-cream"
               />
             </div>
-          </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-taupe">Color</label>
-              <div className="flex items-center gap-1.5">
-                {/^#[0-9a-fA-F]{6}$/.test(hexColor) && (
-                  <span
-                    className="h-6 w-6 shrink-0 rounded-full border border-espresso/15"
-                    style={{ backgroundColor: hexColor }}
-                  />
-                )}
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label
+                  htmlFor="item-category"
+                  className="mb-1 block text-[11px] font-medium text-taupe"
+                >
+                  Category
+                </label>
+                <select
+                  id="item-category"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value as ItemCategory)}
+                  className={inputClass}
+                >
+                  <option value="top">Top</option>
+                  <option value="bottom">Bottom</option>
+                  <option value="footwear">Footwear</option>
+                  <option value="layer">Layer</option>
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="item-subcategory"
+                  className="mb-1 block text-[11px] font-medium text-taupe"
+                >
+                  Sub-category
+                </label>
                 <input
+                  id="item-subcategory"
+                  list="subcategory-options"
                   type="text"
-                  value={color}
-                  onChange={(e) => setColor(e.target.value)}
-                  placeholder="olive / navy / white"
+                  value={subCategory}
+                  onChange={(e) => setSubCategory(e.target.value)}
+                  placeholder="shirt / polo / jeans"
+                  className={inputClass}
+                />
+                <datalist id="subcategory-options">
+                  {SUB_CATEGORY_SUGGESTIONS[category].map((opt) => (
+                    <option key={opt} value={opt} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label
+                  htmlFor="item-color"
+                  className="mb-1 block text-[11px] font-medium text-taupe"
+                >
+                  Color
+                </label>
+                <div className="flex items-center gap-1.5">
+                  {/^#[0-9a-fA-F]{6}$/.test(hexColor) && (
+                    <span
+                      className="h-6 w-6 shrink-0 rounded-full border border-espresso/15"
+                      style={{ backgroundColor: hexColor }}
+                      title={hexColor}
+                    />
+                  )}
+                  <input
+                    id="item-color"
+                    list="color-options"
+                    type="text"
+                    value={color}
+                    onChange={(e) => setColor(e.target.value)}
+                    placeholder="olive / navy / white"
+                    className={inputClass}
+                  />
+                  <datalist id="color-options">
+                    {COLOR_SUGGESTIONS.map((opt) => (
+                      <option key={opt} value={opt} />
+                    ))}
+                  </datalist>
+                </div>
+              </div>
+              <div>
+                <label htmlFor="item-fit" className="mb-1 block text-[11px] font-medium text-taupe">
+                  Fit
+                </label>
+                <input
+                  id="item-fit"
+                  list="fit-options"
+                  type="text"
+                  value={fit}
+                  onChange={(e) => setFit(e.target.value)}
+                  placeholder="slim_tapered / regular"
+                  className={inputClass}
+                />
+                <datalist id="fit-options">
+                  {FIT_SUGGESTIONS.map((opt) => (
+                    <option key={opt} value={opt} />
+                  ))}
+                </datalist>
+              </div>
+            </div>
+
+            <div className={`grid gap-2 ${category === 'bottom' ? 'grid-cols-3' : 'grid-cols-1'}`}>
+              {category === 'bottom' && (
+                <>
+                  <div>
+                    <label
+                      htmlFor="item-rise"
+                      className="mb-1 block text-[11px] font-medium text-taupe"
+                    >
+                      Rise
+                    </label>
+                    <input
+                      id="item-rise"
+                      list="rise-options"
+                      type="text"
+                      value={rise}
+                      onChange={(e) => setRise(e.target.value)}
+                      placeholder="mid_rise"
+                      className={inputClass}
+                    />
+                    <datalist id="rise-options">
+                      {RISE_SUGGESTIONS.map((opt) => (
+                        <option key={opt} value={opt} />
+                      ))}
+                    </datalist>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="item-inseam"
+                      className="mb-1 block text-[11px] font-medium text-taupe"
+                    >
+                      Inseam (in)
+                    </label>
+                    <input
+                      id="item-inseam"
+                      type="number"
+                      step="0.5"
+                      value={inseamIn}
+                      onChange={(e) => setInseamIn(e.target.value)}
+                      placeholder="30"
+                      className={inputClass}
+                    />
+                  </div>
+                </>
+              )}
+              <div>
+                <label
+                  htmlFor="item-price"
+                  className="mb-1 block text-[11px] font-medium text-taupe"
+                >
+                  Price (₹) <span className="text-clay">(optional)</span>
+                </label>
+                <input
+                  id="item-price"
+                  type="number"
+                  value={price}
+                  onChange={(e) => setPrice(e.target.value)}
+                  placeholder="1299"
                   className={inputClass}
                 />
               </div>
             </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-taupe">Fit</label>
-              <input
-                type="text"
-                value={fit}
-                onChange={(e) => setFit(e.target.value)}
-                placeholder="slim_tapered / straight"
-                className={inputClass}
-              />
-            </div>
-          </div>
 
-          <div className="grid grid-cols-3 gap-2">
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-taupe">Rise</label>
-              <input
-                type="text"
-                value={rise}
-                onChange={(e) => setRise(e.target.value)}
-                placeholder="mid_rise"
-                className={inputClass}
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-taupe">Inseam (in)</label>
-              <input
-                type="number"
-                step="0.5"
-                value={inseamIn}
-                onChange={(e) => setInseamIn(e.target.value)}
-                placeholder="30"
-                className={inputClass}
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-medium text-taupe">Price (₹)</label>
-              <input
-                type="number"
-                value={price}
-                onChange={(e) => setPrice(e.target.value)}
-                placeholder="1299"
-                className={inputClass}
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-[11px] font-medium text-taupe">Occasions</label>
-            <div className="flex flex-wrap gap-1.5">
-              {OCCASIONS.map((occ) => (
-                <button
-                  key={occ}
-                  type="button"
-                  onClick={() => toggleOccasion(occ)}
-                  className={`rounded-full px-3 py-1 text-[11px] font-medium capitalize transition ${
-                    occasion.includes(occ)
-                      ? 'bg-espresso text-cream'
-                      : 'bg-oat text-taupe hover:text-espresso'
-                  }`}
-                >
-                  {occ.replace('_', ' ')}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {(liveEval.flags.length > 0 || liveEval.hemBadge) && (
-            <div className="space-y-1.5 rounded-xl bg-ochre-soft p-2.5 text-[11px] text-ochre">
-              {liveEval.hemBadge && (
-                <div className="flex items-center gap-1.5 font-medium">
-                  <Scissors className="h-3.5 w-3.5 shrink-0" />
-                  <span>{liveEval.hemBadge}</span>
-                </div>
-              )}
-              {liveEval.flags.map((flag) => (
-                <div key={flag} className="flex items-center gap-1.5 text-rust">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                  <span>{flag}</span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {duplicateMatch && (
-            <div className="space-y-2 rounded-xl border border-ochre/30 bg-ochre-soft p-3 text-xs text-espresso">
-              <p className="font-medium">
-                You already own <span className="font-semibold">{duplicateMatch.name}</span> (
-                {duplicateMatch.color.replace(/_/g, ' ')}{' '}
-                {duplicateMatch.sub_category.replace(/_/g, ' ')}). Save anyway?
-              </p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => void persistItem()}
-                  className="rounded-lg bg-espresso px-3 py-1.5 text-[11px] font-semibold text-cream"
-                >
-                  Save Anyway
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDuplicateMatch(null)}
-                  className="rounded-lg border border-sand bg-cream px-3 py-1.5 text-[11px] font-semibold text-taupe"
-                >
-                  Cancel
-                </button>
+              <label className="mb-1 block text-[11px] font-medium text-taupe">Occasions</label>
+              <div className="flex flex-wrap gap-1.5">
+                {OCCASIONS.map((occ) => (
+                  <button
+                    key={occ}
+                    type="button"
+                    onClick={() => toggleOccasion(occ)}
+                    className={`rounded-full px-3 py-1.5 text-[11px] font-medium capitalize transition ${
+                      occasion.includes(occ)
+                        ? 'bg-espresso text-cream shadow-sm'
+                        : 'bg-oat text-taupe hover:text-espresso'
+                    }`}
+                  >
+                    {occ.replace('_', ' ')}
+                  </button>
+                ))}
               </div>
             </div>
-          )}
 
-          <div className="flex items-center gap-2 pt-1">
-            <select
-              value={itemStatus}
-              onChange={(e) => setItemStatus(e.target.value as ItemStatus)}
-              className="rounded-xl border border-sand bg-linen/70 px-2.5 py-2.5 text-xs font-medium text-espresso"
-            >
-              <option value="owned">Owned</option>
-              <option value="wishlist">Wishlist</option>
-            </select>
-            <button
-              type="submit"
-              disabled={busy}
-              className="flex-1 rounded-xl bg-cognac py-2.5 text-sm font-semibold text-cream shadow-sm transition hover:bg-cognac-dark disabled:opacity-50"
-            >
-              {busy ? 'Working…' : 'Save Item'}
-            </button>
+            {(liveEval.flags.length > 0 || liveEval.hemBadge) && (
+              <div className="space-y-1.5 rounded-xl bg-ochre-soft p-2.5 text-[11px] text-ochre">
+                {liveEval.hemBadge && (
+                  <div className="flex items-center gap-1.5 font-medium">
+                    <Scissors className="h-3.5 w-3.5 shrink-0" />
+                    <span>{liveEval.hemBadge}</span>
+                  </div>
+                )}
+                {liveEval.flags.map((flag) => (
+                  <div key={flag} className="flex items-center gap-1.5 text-rust">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{flag}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {duplicateMatch && (
+              <div className="space-y-2 rounded-xl border border-ochre/30 bg-ochre-soft p-3 text-xs text-espresso">
+                <p className="font-medium">
+                  You already own <span className="font-semibold">{duplicateMatch.name}</span> (
+                  {duplicateMatch.color.replace(/_/g, ' ')}{' '}
+                  {duplicateMatch.sub_category.replace(/_/g, ' ')}). Save anyway?
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => void persistItem()}
+                    className="rounded-lg bg-espresso px-3 py-1.5 text-[11px] font-semibold text-cream disabled:opacity-50"
+                  >
+                    Save Anyway
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDuplicateMatch(null)}
+                    className="rounded-lg border border-sand bg-cream px-3 py-1.5 text-[11px] font-semibold text-taupe"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </form>
+
+        {/* Sticky Footer */}
+        <div className="safe-bottom border-t border-sand/60 bg-cream px-5 py-3">
+          <button
+            type="submit"
+            form="wardrobe-item-form"
+            disabled={saving || (tagState === 'working' && !name.trim())}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-cognac py-2.5 text-sm font-semibold text-cream shadow-sm transition hover:bg-cognac-dark active:scale-[0.99] disabled:opacity-50"
+          >
+            {saving ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                {isEditing ? 'Saving changes…' : 'Saving item…'}
+              </>
+            ) : isBusyProcessing && cutoutState === 'working' ? (
+              <>
+                <Sparkles className="h-4 w-4" />
+                {isEditing ? 'Save Changes' : 'Save with current photo'}
+              </>
+            ) : isEditing ? (
+              'Save Changes'
+            ) : itemStatus === 'wishlist' ? (
+              'Add to Wishlist'
+            ) : (
+              'Save to Wardrobe'
+            )}
+          </button>
+        </div>
       </div>
     </div>
   );

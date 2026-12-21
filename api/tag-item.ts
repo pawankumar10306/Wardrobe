@@ -1,11 +1,7 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { ThinkingLevel, Type } from '@google/genai';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { verifyAppKey, handleCorsAndMethod } from './_auth.js';
-
-function stripDataUrlPrefix(input: string): string {
-  const idx = input.indexOf(',');
-  return input.startsWith('data:') && idx !== -1 ? input.slice(idx + 1) : input;
-}
+import { GEMINI_MODEL, getGeminiClient, stripDataUrlPrefix } from './_gemini.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!handleCorsAndMethod(req, res, ['POST'])) return;
@@ -29,13 +25,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
 
-  const ai = new GoogleGenAI({ apiKey });
+  const ai = getGeminiClient(apiKey);
   const cleanB64 = stripDataUrlPrefix(imageBase64);
   const safeMime = mimeType && mimeType.startsWith('image/') ? mimeType : 'image/webp';
 
   try {
     const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
+      model: GEMINI_MODEL,
       contents: [
         {
           inlineData: {
@@ -61,6 +57,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         },
       ],
       config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,

@@ -118,24 +118,46 @@ async function compressToMaxBytes(
 }
 
 /**
+ * Fast preview + AI tagging image (no background removal).
+ * Resizes to max 800px WebP in ~100ms so AI tagging can run immediately in parallel
+ * while optional background removal finishes.
+ */
+export async function prepareFastPreviewImage(file: File | Blob): Promise<ProcessedImage> {
+  return compressToMaxBytes(
+    file,
+    CUTOUT_MAX_DIM,
+    CUTOUT_QUALITY,
+    CUTOUT_SOFT_CAP_BYTES,
+    'image/webp'
+  );
+}
+
+/**
  * Wardrobe Item Cutout pipeline:
- * 1. Strip background using lazy-loaded @imgly/background-removal
- * 2. Resize to max dimension 800px (preserve aspect ratio)
+ * 1. Pre-resize input to max 800px BEFORE running WASM background removal (3-5x faster on mobile photos)
+ * 2. Strip background using lazy-loaded @imgly/background-removal
  * 3. Export as WebP at quality 0.75 (target: 40-100 KB)
  */
 export async function processWardrobeItemImage(
   file: File | Blob,
   onProgress?: (stage: string) => void
 ): Promise<ProcessedImage> {
-  onProgress?.('Removing background…');
-  let cutoutBlob: Blob = file;
+  onProgress?.('Preparing image…');
+  const preResized = await compressToMaxBytes(
+    file,
+    CUTOUT_MAX_DIM,
+    0.85,
+    300 * 1024,
+    'image/jpeg'
+  );
 
+  onProgress?.('Removing background…');
   const { removeBackground } = await import('@imgly/background-removal');
-  cutoutBlob = await removeBackground(file, {
+  const cutoutBlob = await removeBackground(preResized.blob, {
     output: { format: 'image/png' },
   });
 
-  onProgress?.('Compressing to WebP (800px)…');
+  onProgress?.('Compressing to WebP…');
   return compressToMaxBytes(
     cutoutBlob,
     CUTOUT_MAX_DIM,

@@ -353,12 +353,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .single();
       if (fetchErr) throw fetchErr;
 
-      if (existing?.storage_path) {
-        await supabase.storage.from(STORAGE_BUCKET).remove([existing.storage_path]);
-      }
+      const storageDelete = existing?.storage_path
+        ? supabase.storage.from(STORAGE_BUCKET).remove([existing.storage_path])
+        : Promise.resolve({ error: null });
+      const rowDelete = supabase.from('wardrobe_items').delete().eq('id', id);
 
-      const { error: delErr } = await supabase.from('wardrobe_items').delete().eq('id', id);
-      if (delErr) throw delErr;
+      const [, delResult] = await Promise.all([storageDelete, rowDelete]);
+      if (delResult.error) throw delResult.error;
 
       res.status(200).json({ deleted: true, id });
     }

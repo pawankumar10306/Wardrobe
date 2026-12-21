@@ -3,6 +3,9 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 export const STORAGE_BUCKET = 'wardrobe-items';
 export const SIGNED_URL_TTL_SECONDS = 3600; // 1 hour
 
+let cachedClient: SupabaseClient | null = null;
+let cachedKey: string | null = null;
+
 export function getServiceSupabase(): SupabaseClient {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -11,12 +14,18 @@ export function getServiceSupabase(): SupabaseClient {
     throw new Error('Missing SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY environment variable.');
   }
 
-  return createClient(url, serviceKey, {
-    auth: {
-      persistSession: false,
-      autoRefreshToken: false,
-    },
-  });
+  const cacheSignature = `${url}:${serviceKey.slice(-8)}`;
+  if (!cachedClient || cachedKey !== cacheSignature) {
+    cachedClient = createClient(url, serviceKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+      },
+    });
+    cachedKey = cacheSignature;
+  }
+
+  return cachedClient;
 }
 
 export async function attachSignedUrls<T extends { storage_path?: string | null; image_url?: string | null }>(

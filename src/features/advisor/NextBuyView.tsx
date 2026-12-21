@@ -7,29 +7,38 @@ import {
   Scissors,
   ShoppingBag,
   Sparkles,
+  Plus,
 } from 'lucide-react';
 import { detectCapsuleGaps } from './gapDetector';
 import { evaluateSuitability } from './fitRules';
 import { importProductFromUrl } from '../ingestion/urlImporter';
 import { createItem } from '../../lib/supabase';
 import { ItemCard } from '../../components/ItemCard';
+import { useToast } from '../../components/Toast';
 import type { ItemCategory, ScrapedProduct, UserProfile, WardrobeItem } from '../../lib/types';
 
 interface NextBuyViewProps {
   items: WardrobeItem[];
   profile: UserProfile;
+  busyItemId?: string | null;
   onItemCreated: (item: WardrobeItem) => void;
-  onMarkOwned: (id: string) => void;
-  onDelete: (id: string) => void;
+  onAddWishlist: () => void;
+  onMarkOwned: (item: WardrobeItem) => void;
+  onDelete: (item: WardrobeItem) => void;
+  onEdit: (item: WardrobeItem) => void;
 }
 
 export const NextBuyView: React.FC<NextBuyViewProps> = ({
   items,
   profile,
+  busyItemId,
   onItemCreated,
+  onAddWishlist,
   onMarkOwned,
   onDelete,
+  onEdit,
 }) => {
+  const { showToast } = useToast();
   const [urlInput, setUrlInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -70,8 +79,15 @@ export const NextBuyView: React.FC<NextBuyViewProps> = ({
     try {
       const res = await importProductFromUrl(urlInput);
       setDraft(res);
+      showToast(
+        res.ok
+          ? { message: `Scored product from ${res.merchant}.`, variant: 'success' }
+          : { message: 'Could not read all details — review or fill manually.', variant: 'info' }
+      );
     } catch (err) {
-      setError((err as Error).message || 'Could not evaluate URL.');
+      const msg = (err as Error).message || 'Could not evaluate URL.';
+      setError(msg);
+      showToast({ message: msg, variant: 'error' });
     } finally {
       setLoading(false);
     }
@@ -102,8 +118,11 @@ export const NextBuyView: React.FC<NextBuyViewProps> = ({
       onItemCreated(item);
       setDraft(null);
       setUrlInput('');
+      showToast({ message: `Added "${item.name}" to Wishlist.`, variant: 'success' });
     } catch (err) {
-      setError((err as Error).message || 'Failed to save wishlist item.');
+      const msg = (err as Error).message || 'Failed to save wishlist item.';
+      setError(msg);
+      showToast({ message: msg, variant: 'error' });
     } finally {
       setSaving(false);
     }
@@ -358,24 +377,39 @@ export const NextBuyView: React.FC<NextBuyViewProps> = ({
       </div>
 
       {/* Wishlist */}
-      {wishlistItems.length > 0 && (
-        <div className="space-y-2">
-          <h3 className="px-1 text-[11px] font-semibold uppercase tracking-wider text-taupe">
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between px-1">
+          <h3 className="text-[11px] font-semibold uppercase tracking-wider text-taupe">
             Wishlist ({wishlistItems.length})
           </h3>
+          <button
+            type="button"
+            onClick={onAddWishlist}
+            className="inline-flex items-center gap-1 rounded-lg bg-oat px-2.5 py-1 text-[11px] font-semibold text-espresso transition hover:bg-sand/80"
+          >
+            <Plus className="h-3 w-3" /> Add Wishlist
+          </button>
+        </div>
+        {wishlistItems.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-sand bg-cream/70 p-6 text-center text-xs text-taupe">
+            No wishlist items yet. Score a shopping link above or add one directly.
+          </div>
+        ) : (
           <div className="grid grid-cols-2 gap-3">
             {wishlistItems.map((item) => (
               <ItemCard
                 key={item.id}
                 item={item}
                 targetInseam={profile.target_inseam}
+                busy={busyItemId === item.id}
                 onMarkOwned={onMarkOwned}
                 onDelete={onDelete}
+                onEdit={onEdit}
               />
             ))}
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 };

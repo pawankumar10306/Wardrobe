@@ -1,27 +1,31 @@
 import React from 'react';
-import { Trash2, CheckCircle2, Scissors, Shirt } from 'lucide-react';
+import { Trash2, CheckCircle2, Scissors, Shirt, Pencil, Loader2 } from 'lucide-react';
 import { getHemBadge } from '../features/advisor/fitRules';
 import type { WardrobeItem } from '../lib/types';
 
 interface ItemCardProps {
   item: WardrobeItem;
   targetInseam?: number;
-  onDelete?: (id: string) => void;
-  onMarkOwned?: (id: string) => void;
+  onDelete?: (item: WardrobeItem) => void;
+  onMarkOwned?: (item: WardrobeItem) => void;
+  onEdit?: (item: WardrobeItem) => void;
+  busy?: boolean;
   compact?: boolean;
 }
 
-export const ItemCard: React.FC<ItemCardProps> = ({
+export const ItemCard: React.FC<ItemCardProps> = React.memo(({
   item,
   targetInseam = 26.5,
   onDelete,
   onMarkOwned,
+  onEdit,
+  busy = false,
   compact = false,
 }) => {
   const hemBadge = getHemBadge(item.category, item.inseam_in, targetInseam, item.sub_category);
 
   return (
-    <div className="group flex flex-col overflow-hidden rounded-2xl border border-sand/80 bg-cream shadow-cozy transition hover:border-clay/60">
+    <article className={`group flex flex-col overflow-hidden rounded-2xl border border-sand/80 bg-cream shadow-cozy transition hover:border-clay/60 ${busy ? 'opacity-70' : ''}`}>
       <div
         className={`relative flex items-center justify-center bg-oat/55 ${
           compact ? 'aspect-square' : 'aspect-[4/5]'
@@ -32,6 +36,7 @@ export const ItemCard: React.FC<ItemCardProps> = ({
             src={item.image_url}
             alt={item.name}
             loading="lazy"
+            decoding="async"
             className="h-full w-full object-contain p-2.5"
           />
         ) : (
@@ -50,6 +55,18 @@ export const ItemCard: React.FC<ItemCardProps> = ({
             Wishlist
           </span>
         ) : null}
+
+        {onEdit && !item.pending_sync && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onEdit(item)}
+            aria-label={`Edit ${item.name}`}
+            className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full border border-sand/80 bg-cream/90 text-taupe shadow-sm backdrop-blur-sm transition hover:bg-cream hover:text-espresso active:scale-95 disabled:opacity-50"
+          >
+            <Pencil className="h-3.5 w-3.5" />
+          </button>
+        )}
       </div>
 
       <div className="flex flex-1 flex-col gap-1.5 p-3">
@@ -93,18 +110,25 @@ export const ItemCard: React.FC<ItemCardProps> = ({
             {onMarkOwned && item.status === 'wishlist' && (
               <button
                 type="button"
-                onClick={() => onMarkOwned(item.id)}
-                className="flex items-center gap-1 rounded-lg bg-sage-soft px-2 py-1 text-[10px] font-semibold text-sage transition hover:bg-sage/20"
+                disabled={busy}
+                onClick={() => onMarkOwned(item)}
+                className="flex items-center gap-1 rounded-lg bg-sage-soft px-2.5 py-1.5 text-[11px] font-semibold text-sage transition hover:bg-sage/20 active:scale-95 disabled:opacity-50"
               >
-                <CheckCircle2 className="h-3 w-3" /> Own
+                {busy ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-3 w-3" />
+                )}
+                Own
               </button>
             )}
             {onDelete && (
               <button
                 type="button"
-                onClick={() => onDelete(item.id)}
+                disabled={busy}
+                onClick={() => onDelete(item)}
                 aria-label={`Delete ${item.name}`}
-                className="rounded-lg p-1.5 text-clay transition hover:bg-rust-soft hover:text-rust"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-clay transition hover:bg-rust-soft hover:text-rust active:scale-95 disabled:opacity-50"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -112,6 +136,8 @@ export const ItemCard: React.FC<ItemCardProps> = ({
           </div>
         )}
       </div>
-    </div>
+    </article>
   );
-};
+});
+
+ItemCard.displayName = 'ItemCard';
