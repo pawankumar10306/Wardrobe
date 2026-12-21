@@ -1,3 +1,5 @@
+import dns from 'node:dns/promises';
+import net from 'node:net';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { verifyAppKey, handleCorsAndMethod } from './_auth.js';
 
@@ -93,6 +95,104 @@ function isBlockedHost(hostname: string): boolean {
   if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(lower)) return true;
   if (lower === '::1' || lower.startsWith('[fc') || lower.startsWith('[fd')) return true;
   return false;
+}
+
+/** Checks a literal IP address (already resolved via DNS) against private/loopback/link-local ranges. */
+function isPrivateIp(ip: string): boolean {
+  if (net.isIPv4(ip)) {
+    const parts = ip.split('.').map(Number);
+    const [a, b] = parts;
+    if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+    return (
+      a === 127 ||
+      a === 10 ||
+      a === 0 ||
+      (a === 192 && b === 168) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31)
+    );
+  }
+  if (net.isIPv6(ip)) {
+    const lower = ip.toLowerCase();
+    // Handle IPv4-mapped IPv6 addresses (e.g. ::ffff:127.0.0.1 or ::ffff:169.254.169.254)
+    if (lower.startsWith('::ffff:')) {
+      return isPrivateIp(lower.slice(7));
+    }
+    return lower === '::1' || lower.startsWith('fc') || lower.startsWith('fd') || lower.startsWith('fe80');
+  }
+  // Unparseable address — fail closed.
+  return true;
+}
+
+/**
+ * Resolves `hostname` and rejects if the literal hostname OR any resolved IP is private/loopback/
+ * link-local. Prevents DNS-rebinding SSRF where a public domain's A/AAAA record points internally.
+ */
+async function assertSafeHost(hostname: string): Promise<void> {
+  if (isBlockedHost(hostname)) {
+    throw new Error('Blocked host.');
+  }
+  const records = await dns.lookup(hostname, { all: true });
+  if (records.length === 0 || records.some((r) => isPrivateIp(r.address))) {
+    throw new Error('Host resolves to a private or unreachable address.');
+  }
+}
+
+/**
+ * Fetches with redirects followed manually so every hop's destination host is re-validated
+ * against `assertSafeHost` before being requested (a remote server can otherwise 30x an
+ * initially-safe host to an internal address and bypass the SSRF guard).
+ */
+async function safeFetch(url: string, init: RequestInit, maxRedirects = 3): Promise<Response> {
+  let current = new URL(url);
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (!['http:', 'https:'].includes(current.protocol)) {
+      throw new Error('Disallowed redirect protocol.');
+    }
+    await assertSafeHost(current.hostname);
+    const res = await fetch(current.toString(), { ...init, redirect: 'manual' });
+    const location = res.headers.get('location');
+    if (res.status >= 300 && res.status < 400 && location) {
+      current = new URL(location, current);
+      continue;
+    }
+    return res;
+  }
+  throw new Error('Too many redirects.');
+}
+
+const MAX_HTML_BYTES = 2 * 1024 * 1024; // 2 MB cap — the meta/JSON-LD tags we parse live near the top of <head>
+
+/** Reads a response body up to `maxBytes`, cancelling the stream once the cap is hit instead
+ *  of buffering an arbitrarily large page in memory. */
+async function readTextCapped(response: Response, maxBytes: number): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return response.text();
+
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (value) {
+      chunks.push(value);
+      received += value.byteLength;
+      if (received >= maxBytes) {
+        await reader.cancel().catch(() => {});
+        break;
+      }
+    }
+  }
+
+  const combined = new Uint8Array(Math.min(received, maxBytes));
+  let offset = 0;
+  for (const chunk of chunks) {
+    const remaining = combined.length - offset;
+    if (remaining <= 0) break;
+    combined.set(chunk.subarray(0, remaining), offset);
+    offset += Math.min(chunk.length, remaining);
+  }
+  return new TextDecoder('utf-8').decode(combined);
 }
 
 function getMetaContent(html: string, key: string): string | null {
@@ -444,6 +544,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
 
+  try {
+    // Resolve DNS up front to block domains that rebind to internal/private IPs.
+    await assertSafeHost(parsedUrl.hostname);
+  } catch {
+    res.status(400).json({ error: 'Invalid or disallowed URL host.' });
+    return;
+  }
+
   const merchant = inferMerchant(parsedUrl.hostname);
   const myntraStyleId = merchant === 'myntra' ? extractMyntraStyleId(parsedUrl) : null;
   const cleanSourceUrl = sanitizeSourceUrl(parsedUrl, merchant, myntraStyleId);
@@ -520,9 +628,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const targetUrl =
       merchant === 'myntra' && myntraStyleId ? cleanSourceUrl : parsedUrl.toString();
 
-    const response = await fetch(targetUrl, {
+    const response = await safeFetch(targetUrl, {
       signal: controller.signal,
-      redirect: 'follow',
       headers: {
         'User-Agent':
           'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
@@ -536,7 +643,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return;
     }
 
-    const html = await response.text();
+    const html = await readTextCapped(response, MAX_HTML_BYTES);
 
     // Strategy 2a: Myntra embedded `window.__myx` state
     let myx: ParsedPartial | null = null;

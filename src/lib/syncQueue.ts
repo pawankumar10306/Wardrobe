@@ -101,18 +101,40 @@ export async function saveItemWithOfflineQueue(
 }
 
 let syncInFlight = false;
+const SYNC_LOCK_NAME = 'wardrobe-pending-uploads-sync';
+
+type SyncResult = { synced: Array<{ localId: string; item: WardrobeItem }> };
 
 /**
  * Flushes all pending offline uploads to Supabase via `/api/wardrobe`, immediately deleting
  * the local record + imageBlob from IndexedDB once synced.
+ *
+ * Guarded two ways against duplicate uploads:
+ * - `syncInFlight` (module-level boolean) blocks a second concurrent call within this tab.
+ * - The Web Locks API (`navigator.locks`) blocks a second tab/window on the same device from
+ *   racing this tab to read + delete the same Dexie `pending_uploads` rows, which would
+ *   otherwise both see the same unsynced item and upload it twice. `ifAvailable: true` means
+ *   a tab that loses the race simply skips this run instead of queuing behind it — the next
+ *   `online`/mount-triggered call will pick up anything still pending.
  */
-export async function syncPendingUploads(): Promise<{
-  synced: Array<{ localId: string; item: WardrobeItem }>;
-}> {
+export async function syncPendingUploads(): Promise<SyncResult> {
   if (syncInFlight || (typeof navigator !== 'undefined' && !navigator.onLine)) {
     return { synced: [] };
   }
 
+  if (typeof navigator !== 'undefined' && navigator.locks) {
+    const result = await navigator.locks.request(
+      SYNC_LOCK_NAME,
+      { ifAvailable: true },
+      (lock) => (lock ? runSync() : Promise.resolve<SyncResult>({ synced: [] }))
+    );
+    return result;
+  }
+
+  return runSync();
+}
+
+async function runSync(): Promise<SyncResult> {
   syncInFlight = true;
   const synced: Array<{ localId: string; item: WardrobeItem }> = [];
 
@@ -147,8 +169,11 @@ export async function syncPendingUploads(): Promise<{
 
         synced.push({ localId: rec.id, item });
       } catch {
-        // Keep in queue for next online retry
-        break;
+        // Keep this item in queue for next retry. Stop entirely if we've actually gone
+        // offline (no point retrying the rest right now); otherwise skip to the next
+        // item so one permanently-failing upload can't block the whole outbox forever.
+        if (typeof navigator !== 'undefined' && !navigator.onLine) break;
+        continue;
       }
     }
   } finally {

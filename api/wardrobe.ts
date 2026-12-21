@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { verifyAppKey, handleCorsAndMethod } from './_auth.js';
 import { getServiceSupabase, STORAGE_BUCKET, attachSignedUrls } from './_supabase.js';
+import { stripDataUrlPrefix } from './_gemini.js';
 
 const MAX_UPLOAD_BYTES = 500 * 1024; // 500 KB strict safety cap (target is 40-100 KB WebP)
 
@@ -25,11 +26,6 @@ function sanitizeSecondaryColors(raw: unknown, primaryColor: string): string[] {
     }
   }
   return out;
-}
-
-function stripDataUrlPrefix(input: string): string {
-  const idx = input.indexOf(',');
-  return input.startsWith('data:') && idx !== -1 ? input.slice(idx + 1) : input;
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -96,7 +92,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
       if (resource === 'checkin') {
         const detected_undertone = String(body.detected_undertone ?? 'neutral');
-        const confidence = Math.max(0, Math.min(1, Number(body.confidence ?? 0.5)));
         const lighting_quality = String(body.lighting_quality ?? 'poor');
         const detected_colors = Array.isArray(body.detected_colors)
           ? body.detected_colors.map((c) => String(c).toLowerCase().trim()).filter(Boolean)
@@ -112,6 +107,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           res.status(400).json({ error: 'Invalid lighting_quality.' });
           return;
         }
+        const rawConfidence = Number(body.confidence);
+        if (!Number.isFinite(rawConfidence)) {
+          res.status(400).json({ error: 'confidence must be a finite number.' });
+          return;
+        }
+        const confidence = Math.max(0, Math.min(1, rawConfidence));
 
         const { data: log, error: logError } = await supabase
           .from('check_in_logs')
@@ -134,7 +135,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           .single();
         if (profError) throw profError;
 
-        // Rule: ignore poor-lighting shots in undertone_scores
+        // Rule: ignore poor-lighting shots in undertone_scores (kept inline inside api/wardrobe.ts
+        // to avoid cross-directory api -> src bundling issues on Vercel).
         let updatedProfile = profile;
         let ignored = false;
 
@@ -282,7 +284,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .select('*')
         .single();
 
-      if (insertErr) throw insertErr;
+      if (insertErr) {
+        // Insert failed after the blob was already uploaded — remove it so it doesn't
+        // orphan in storage (the client will retry and re-upload under a fresh path).
+        if (storagePath) {
+          await supabase.storage.from(STORAGE_BUCKET).remove([storagePath]).catch(() => {});
+        }
+        throw insertErr;
+      }
 
       const [withSigned] = await attachSignedUrls(supabase, [created]);
       res.status(201).json({ item: withSigned });
@@ -400,8 +409,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         : Promise.resolve({ error: null });
       const rowDelete = supabase.from('wardrobe_items').delete().eq('id', id);
 
-      const [, delResult] = await Promise.all([storageDelete, rowDelete]);
+      const [storageResult, delResult] = await Promise.all([storageDelete, rowDelete]);
       if (delResult.error) throw delResult.error;
+      if (storageResult.error) {
+        // Row is gone either way; just surface that the blob may be orphaned.
+        console.error('/api/wardrobe: failed to remove storage object on delete:', storageResult.error);
+      }
 
       res.status(200).json({ deleted: true, id });
     }

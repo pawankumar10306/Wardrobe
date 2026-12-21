@@ -26,18 +26,63 @@ export const COLOR_SWATCH: Record<string, string> = {
   orange: '#CF743B',
 };
 
-export function getColorSwatch(color?: string | null, hexFallback?: string | null): string {
-  if (hexFallback && /^#[0-9a-fA-F]{6}$/.test(hexFallback.trim())) {
-    return hexFallback.trim().toUpperCase();
-  }
-  const key = (color ?? '').toLowerCase().trim().replace(/[-\s]+/g, '_');
-  return COLOR_SWATCH[key] ?? '#C8B9A6';
+/**
+ * Raw color names that mean the same canonical token. Single source of truth — every
+ * color-matching/scoring/display consumer in the app normalizes through `normalizeColor`
+ * so a value stored one way (e.g. "off-white") is treated identically everywhere.
+ */
+const COLOR_SYNONYMS: Record<string, string> = {
+  'off-white': 'cream',
+  'off white': 'cream',
+  ivory: 'cream',
+  'sky blue': 'light_blue',
+  sky: 'light_blue',
+  gray: 'grey',
+  burgundy: 'maroon',
+  wine: 'maroon',
+  'dark blue': 'navy',
+  'dark jeans': 'indigo',
+  denim: 'indigo',
+  stone: 'beige',
+  sand: 'beige',
+  slate: 'charcoal',
+};
+
+/**
+ * Canonicalizes any raw color string (AI output, scraped text, or free-typed user input)
+ * into the lowercase_underscore token used for matching, scoring, and swatch lookup.
+ * Falls back to `'neutral'` for empty/missing input.
+ */
+export function normalizeColor(raw?: string | null): string {
+  if (!raw) return 'neutral';
+  const stripped = raw.toLowerCase().trim().replace(/[^a-z0-9\s_-]/g, '');
+  const cleaned = stripped.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!cleaned) return 'neutral';
+  return COLOR_SYNONYMS[cleaned] ?? cleaned.replace(/\s+/g, '_');
 }
 
+/**
+ * Same canonicalization as `normalizeColor`, but preserves "no value" as an empty string
+ * instead of falling back to `'neutral'` — used where an empty token means "skip this",
+ * e.g. an optional accent-color input field.
+ */
 export function normalizeColorToken(raw: string): string {
-  return raw
+  if (!raw || !raw.trim()) return '';
+  return normalizeColor(raw);
+}
+
+/** General-purpose token normalizer for non-color free text (fit, rise, sub_category, etc). */
+export function normalizeToken(raw?: string | null): string {
+  return (raw ?? '')
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9\s_-]/g, '')
     .replace(/[-\s]+/g, '_');
+}
+
+export function getColorSwatch(color?: string | null, hexFallback?: string | null): string {
+  if (hexFallback && /^#[0-9a-fA-F]{6}$/.test(hexFallback.trim())) {
+    return hexFallback.trim().toUpperCase();
+  }
+  return COLOR_SWATCH[normalizeColor(color)] ?? '#C8B9A6';
 }

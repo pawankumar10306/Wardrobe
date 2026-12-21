@@ -15,6 +15,7 @@ import { CameraCapture } from '../../components/CameraCapture';
 import { useToast } from '../../components/Toast';
 import { processCheckInSelfie } from '../ingestion/imageProcessor';
 import { analyzeCheckInSelfie, submitCheckIn, updateProfile } from '../../lib/supabase';
+import { COLOR_SWATCH, normalizeToken } from '../../lib/colors';
 import { getUndertoneBoostInfo } from './rollingScore';
 import type { CheckInAnalysisResult, CheckInLog, Undertone, UserProfile } from '../../lib/types';
 
@@ -53,25 +54,6 @@ const UPPER_BODY_FITS = [
 
 const ALL_PRESET_FITS = Array.from(new Set([...LOWER_BODY_FITS, ...UPPER_BODY_FITS]));
 
-const COLOR_SWATCH: Record<string, string> = {
-  olive: '#556B2F',
-  cream: '#F4EDE1',
-  beige: '#D8C5A5',
-  rust: '#A14232',
-  navy: '#24344D',
-  mustard: '#C59A3D',
-  maroon: '#6E2634',
-  charcoal: '#3B3E42',
-  light_blue: '#9BB9D6',
-  white: '#FBFBF8',
-  grey: '#8C8F94',
-  black: '#242220',
-  sage: '#7F9478',
-  khaki: '#B8A074',
-  brown: '#6B4C35',
-  indigo: '#2E4068',
-};
-
 const PALETTE_SUGGESTIONS: Record<Undertone | 'pending', string[]> = {
   warm: ['olive', 'cream', 'beige', 'rust', 'navy', 'mustard'],
   cool: ['navy', 'charcoal', 'light_blue', 'maroon', 'white', 'grey'],
@@ -81,14 +63,6 @@ const PALETTE_SUGGESTIONS: Record<Undertone | 'pending', string[]> = {
 
 function formatFitLabel(token: string): string {
   return token.replace(/_/g, ' ');
-}
-
-function normalizeFitToken(raw: string): string {
-  return raw
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9\s_-]/g, '')
-    .replace(/[-\s]+/g, '_');
 }
 
 function sameStringSet(a: string[], b: string[]): boolean {
@@ -316,7 +290,7 @@ export const CheckInModal: React.FC<CheckInModalProps> = ({
   };
 
   const handleAddCustomFit = () => {
-    const token = normalizeFitToken(customFitInput);
+    const token = normalizeToken(customFitInput);
     if (!token) return;
     if (!preferredFits.includes(token) && !avoidFits.includes(token)) {
       setPreferredFits((prev) => [...prev, token]);

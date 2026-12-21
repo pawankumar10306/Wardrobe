@@ -1,32 +1,14 @@
 import { getUndertoneBoostInfo } from '../undertone/rollingScore';
+import { normalizeColor } from '../../lib/colors';
 import type { OutfitSuggestion, UndertoneScores, WardrobeItem } from '../../lib/types';
 
 export const WARM_BOOST_COLORS = new Set(['olive', 'beige', 'cream', 'maroon', 'navy']);
 export const COOL_BOOST_COLORS = new Set(['charcoal', 'light_blue', 'white', 'grey']);
 const NEUTRAL_COLORS = new Set(['white', 'cream', 'beige', 'grey', 'charcoal', 'black', 'navy', 'khaki', 'brown', 'tan', 'indigo']);
 
-const COLOR_SYNONYMS: Record<string, string> = {
-  'off-white': 'cream',
-  'off white': 'cream',
-  ivory: 'cream',
-  'sky blue': 'light_blue',
-  sky: 'light_blue',
-  gray: 'grey',
-  burgundy: 'maroon',
-  wine: 'maroon',
-  'dark blue': 'navy',
-  'dark jeans': 'indigo',
-  denim: 'indigo',
-  stone: 'beige',
-  sand: 'beige',
-  slate: 'charcoal',
-};
-
-export function normalizeColor(raw?: string | null): string {
-  if (!raw) return 'neutral';
-  const cleaned = raw.toLowerCase().trim().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
-  return COLOR_SYNONYMS[cleaned] ?? cleaned.replace(/\s+/g, '_');
-}
+// Re-exported so existing `import { normalizeColor } from '.../colorMatrix'` call sites
+// keep working — the canonical implementation now lives in `lib/colors.ts`.
+export { normalizeColor };
 
 export function isWarmBoostColor(color: string): boolean {
   return WARM_BOOST_COLORS.has(normalizeColor(color));

@@ -21,7 +21,7 @@ import {
 } from './imageProcessor';
 import { importProductFromUrl } from './urlImporter';
 import { evaluateSuitability, findDuplicateOwnedItem } from '../advisor/fitRules';
-import { getColorSwatch, normalizeColorToken } from '../../lib/colors';
+import { getColorSwatch, normalizeColor, normalizeColorToken } from '../../lib/colors';
 import type { ItemCategory, ItemStatus, UserProfile, WardrobeItem } from '../../lib/types';
 
 interface AddItemModalProps {
@@ -444,7 +444,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     setError(null);
     setDuplicateMatch(null);
 
-    const primaryClean = color.trim().toLowerCase() || 'neutral';
+    const primaryClean = normalizeColor(color);
     const payloadBase = {
       name: name.trim(),
       category,

@@ -1,4 +1,5 @@
-import { normalizeColor, WARM_BOOST_COLORS, COOL_BOOST_COLORS } from '../pairing/colorMatrix';
+import { WARM_BOOST_COLORS, COOL_BOOST_COLORS } from '../pairing/colorMatrix';
+import { normalizeColor, normalizeToken } from '../../lib/colors';
 import { getUndertoneBoostInfo } from '../undertone/rollingScore';
 import type { FitEvaluation, GapReportItem, UserProfile } from '../../lib/types';
 
@@ -24,10 +25,6 @@ export interface CandidateProduct {
   rise?: string | null;
   inseam_in?: number | null;
   price?: number | null;
-}
-
-function normalizeToken(val?: string | null): string {
-  return (val ?? '').toLowerCase().trim().replace(/[-\s]+/g, '_');
 }
 
 /**
