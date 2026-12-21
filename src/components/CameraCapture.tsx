@@ -9,6 +9,7 @@ interface CameraCaptureProps {
   galleryLabel?: string;
   hint?: string;
   disabled?: boolean;
+  compact?: boolean;
 }
 
 /**
@@ -23,6 +24,7 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
   galleryLabel = 'Gallery',
   hint = 'Or drop an image here',
   disabled = false,
+  compact = false,
 }) => {
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
@@ -46,18 +48,8 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
     if (file) onCapture(file);
   };
 
-  return (
-    <div
-      onDragOver={(e) => {
-        e.preventDefault();
-        if (!disabled) setDragging(true);
-      }}
-      onDragLeave={() => setDragging(false)}
-      onDrop={handleDrop}
-      className={`rounded-2xl border-2 border-dashed p-3 transition ${
-        dragging ? 'border-cognac bg-cognac-soft/60' : 'border-sand bg-linen/70'
-      }`}
-    >
+  const inputs = (
+    <>
       {/* Dedicated camera input — opens native Android front/rear camera directly */}
       <input
         ref={cameraInputRef}
@@ -75,6 +67,57 @@ export const CameraCapture: React.FC<CameraCaptureProps> = ({
         onChange={handleChange}
         className="hidden"
       />
+    </>
+  );
+
+  if (compact) {
+    return (
+      <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (!disabled) setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={handleDrop}
+        className={`flex items-center gap-2 ${dragging ? 'rounded-xl ring-2 ring-cognac/40' : ''}`}
+      >
+        {inputs}
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => cameraInputRef.current?.click()}
+          className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl bg-cognac px-3 text-xs font-semibold text-cream shadow-sm transition hover:bg-cognac-dark active:scale-[0.98] disabled:opacity-50"
+        >
+          <Camera className="h-3.5 w-3.5 shrink-0" />
+          <span>{resolvedCameraLabel}</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => galleryInputRef.current?.click()}
+          className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-xl border border-sand bg-linen/70 px-3 text-xs font-semibold text-espresso transition hover:border-clay hover:bg-oat/60 active:scale-[0.98] disabled:opacity-50"
+        >
+          <ImagePlus className="h-3.5 w-3.5 shrink-0 text-cognac" />
+          <span>{galleryLabel}</span>
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!disabled) setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={handleDrop}
+      className={`rounded-2xl border-2 border-dashed p-3 transition ${
+        dragging ? 'border-cognac bg-cognac-soft/60' : 'border-sand bg-linen/70'
+      }`}
+    >
+      {inputs}
 
       <div className="grid grid-cols-2 gap-2">
         <button

@@ -51,6 +51,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             'For inseam_in (bottoms only, numeric inches e.g. 30), extract if shown on a product page screenshot, otherwise null.',
             'For price (integer INR), extract if clearly visible on a product page screenshot, otherwise null.',
             'For occasion, return 1 to 3 items from: casual, smart_casual, formal, ethnic, sporty.',
+            'For garment_box, return [ymin, xmin, ymax, xmax] normalized from 0 to 1000 tightly bounding ONLY the single main target garment (exclude shopping app UI like rating badges, hearts, share buttons, prices, offers, size selectors, and thumbnails; exclude the person\'s head/face and separate garments such as jeans when tagging a jacket/shirt; if the photo shows side-by-side duplicate poses, bound only the single clearest front view). Return null if the image is already a clean tight flat-lay of just the single item.',
           ]
             .filter(Boolean)
             .join(' '),
@@ -83,6 +84,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             occasion: {
               type: Type.ARRAY,
               items: { type: Type.STRING },
+            },
+            garment_box: {
+              type: Type.ARRAY,
+              nullable: true,
+              description:
+                'Normalized [ymin, xmin, ymax, xmax] (0-1000) bounding box around ONLY the single target garment, excluding app UI, head/face, duplicate poses, and other garments.',
+              items: { type: Type.INTEGER },
             },
           },
           required: ['name', 'category', 'sub_category', 'color', 'hex_color', 'occasion'],

@@ -17,6 +17,10 @@ export interface UserProfile {
   weight_kg: number;
   waist_size: number;
   target_inseam: number;
+  chest_in?: number | null;
+  shoulder_in?: number | null;
+  shirt_size?: string | null;
+  shoe_size_uk?: number | null;
   preferred_fits: string[];
   avoid_fits: string[];
   undertone_scores: UndertoneScores;
@@ -79,6 +83,7 @@ export interface ScrapedProduct {
   price: number | null;
   category: ItemCategory;
   sub_category: string;
+  occasion?: string[];
   needs_manual_input: boolean;
   note?: string;
 }
@@ -94,6 +99,8 @@ export interface TaggedItemDraft {
   inseam_in?: number | null;
   price?: number | null;
   occasion: string[];
+  /** Normalized [ymin, xmin, ymax, xmax] (0-1000) bounding only the target garment */
+  garment_box?: [number, number, number, number] | null;
 }
 
 export interface FitEvaluation {

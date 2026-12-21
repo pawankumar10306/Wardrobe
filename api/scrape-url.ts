@@ -2,11 +2,14 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { verifyAppKey, handleCorsAndMethod } from './_auth.js';
 
 const KNOWN_COLORS = [
-  'charcoal',
+  'dark blue',
+  'dark-blue',
   'light blue',
   'sky blue',
   'off white',
   'off-white',
+  'navy blue',
+  'charcoal',
   'navy',
   'olive',
   'beige',
@@ -29,6 +32,9 @@ const KNOWN_COLORS = [
   'red',
   'pink',
   'purple',
+  'teal',
+  'yellow',
+  'orange',
 ];
 
 const KNOWN_FITS = [
@@ -52,6 +58,34 @@ const KNOWN_FITS = [
   'regular',
 ];
 
+// Brand names that contain color words (so "Red Tape" isn't tagged as color "red")
+const BRAND_COLOR_FALSE_POSITIVES = [
+  /\bred\s+tape\b/gi,
+  /\bred\s+chief\b/gi,
+  /\bblack\s+berrys?\b/gi,
+  /\bwhite\s+house\b/gi,
+  /\bgreen\s+apple\b/gi,
+  /\bblue\s+saint\b/gi,
+  /\bblue\s+buddha\b/gi,
+  /\bpink\s+mint\b/gi,
+];
+
+const PRIVACY_QUERY_PARAMS = new Set([
+  'orderid',
+  'orderdate',
+  'delivereddate',
+  'itemid',
+  'orderstatusname',
+  'sellerpartnerid',
+  'utm_source',
+  'utm_medium',
+  'utm_campaign',
+  'utm_term',
+  'utm_content',
+  'gclid',
+  'fbclid',
+]);
+
 function isBlockedHost(hostname: string): boolean {
   const lower = hostname.toLowerCase();
   if (lower === 'localhost' || lower.endsWith('.local')) return true;
@@ -69,6 +103,45 @@ function getMetaContent(html: string, key: string): string | null {
   for (const re of patterns) {
     const m = html.match(re);
     if (m?.[1]) return m[1].trim();
+  }
+  return null;
+}
+
+function extractBalancedJsonObject(source: string, marker: string): Record<string, unknown> | null {
+  const idx = source.indexOf(marker);
+  if (idx === -1) return null;
+  const start = source.indexOf('{', idx + marker.length);
+  if (start === -1) return null;
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < source.length && i < start + 600_000; i++) {
+    const ch = source[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+    } else if (ch === '{') {
+      depth++;
+    } else if (ch === '}') {
+      depth--;
+      if (depth === 0) {
+        try {
+          return JSON.parse(source.slice(start, i + 1)) as Record<string, unknown>;
+        } catch {
+          return null;
+        }
+      }
+    }
   }
   return null;
 }
@@ -100,14 +173,23 @@ function extractJsonLdProduct(html: string): Record<string, unknown> | null {
 }
 
 function normalizeColor(text: string): string | null {
-  const lower = text.toLowerCase();
+  let cleaned = text;
+  for (const re of BRAND_COLOR_FALSE_POSITIVES) {
+    cleaned = cleaned.replace(re, ' ');
+  }
+  const lower = cleaned.toLowerCase();
+  if (/\b(colourblocked|colorblocked|multicolou?r(?:ed)?)\b/.test(lower)) {
+    return null; // Let user or image AI pick dominant color rather than guessing from "Red Tape"
+  }
   for (const c of KNOWN_COLORS) {
     if (new RegExp(`\\b${c}\\b`, 'i').test(lower)) {
       if (c === 'off white' || c === 'off-white') return 'cream';
       if (c === 'sky blue' || c === 'light blue') return 'light_blue';
+      if (c === 'navy blue') return 'navy';
+      if (c === 'dark blue' || c === 'dark-blue') return 'navy';
       if (c === 'gray') return 'grey';
       if (c === 'burgundy') return 'maroon';
-      return c.replace(/\s+/g, '_');
+      return c.replace(/[-\s]+/g, '_');
     }
   }
   return null;
@@ -144,29 +226,67 @@ function inferCategory(text: string): {
   sub_category: string;
 } {
   const lower = text.toLowerCase();
-  if (/\b(sneaker|shoe|loafer|derby|oxford|boot|moccasin)\b/.test(lower)) {
+  if (/\b(sneakers?|shoes?|loafers?|derby|oxford|boots?|moccasins?|trainers?|slides?|sandals?)\b/.test(lower)) {
     const formal = /\b(formal|oxford|derby|loafer|dress)\b/.test(lower);
-    return { category: 'footwear', sub_category: formal ? 'formal_shoes' : 'sneakers' };
+    const sub = /\b(loafer)\b/.test(lower)
+      ? 'loafers'
+      : /\b(boot)\b/.test(lower)
+        ? 'boots'
+        : /\b(sandal|slide)\b/.test(lower)
+          ? 'sandals'
+          : formal
+            ? 'formal_shoes'
+            : 'sneakers';
+    return { category: 'footwear', sub_category: sub };
   }
-  if (/\b(jacket|blazer|overshirt|cardigan|hoodie|coat|sweater)\b/.test(lower)) {
-    return { category: 'layer', sub_category: 'jacket' };
+  if (/\b(jackets?|blazers?|overshirts?|cardigans?|hoodies?|coats?|sweaters?|pullovers?)\b/.test(lower)) {
+    const sub = /\b(blazer)\b/.test(lower)
+      ? 'blazer'
+      : /\b(hoodie)\b/.test(lower)
+        ? 'hoodie'
+        : /\b(sweater|pullover)\b/.test(lower)
+          ? 'sweater'
+          : /\b(overshirt)\b/.test(lower)
+            ? 'overshirt'
+            : 'jacket';
+    return { category: 'layer', sub_category: sub };
   }
-  if (/\b(jean|denim)\b/.test(lower)) {
+  if (/\b(jeans?|denim)\b/.test(lower)) {
     return { category: 'bottom', sub_category: 'jeans' };
   }
-  if (/\b(chino)\b/.test(lower)) {
+  if (/\b(chinos?)\b/.test(lower)) {
     return { category: 'bottom', sub_category: 'chinos' };
   }
-  if (/\b(trouser|pant|slack)\b/.test(lower)) {
-    return { category: 'bottom', sub_category: 'trousers' };
+  if (/\b(trousers?|pants?|slacks?|joggers?|shorts?)\b/.test(lower)) {
+    const sub = /\b(shorts?)\b/.test(lower)
+      ? 'shorts'
+      : /\b(joggers?)\b/.test(lower)
+        ? 'joggers'
+        : 'trousers';
+    return { category: 'bottom', sub_category: sub };
+  }
+  if (/\b(polo)\b/.test(lower)) {
+    return { category: 'top', sub_category: 'polo' };
+  }
+  if (/\b(t-shirt|tshirt|tee|henley)\b/.test(lower)) {
+    return { category: 'top', sub_category: 'tshirt' };
+  }
+  if (/\b(kurta|sherwani)\b/.test(lower)) {
+    return { category: 'top', sub_category: 'kurta' };
   }
   if (/\b(shirt|oxford|linen shirt|casual shirt|formal shirt)\b/.test(lower)) {
     return { category: 'top', sub_category: 'shirt' };
   }
-  if (/\b(t-shirt|tee|polo|henley)\b/.test(lower)) {
-    return { category: 'top', sub_category: 'tshirt' };
-  }
   return { category: 'top', sub_category: 'general' };
+}
+
+function inferOccasion(text: string): string[] {
+  const lower = text.toLowerCase();
+  if (/\b(kurta|sherwani|nehru|ethnic|festive)\b/.test(lower)) return ['ethnic'];
+  if (/\b(formal|oxford|derby|dress shoe|suit|trouser)\b/.test(lower)) return ['formal', 'smart_casual'];
+  if (/\b(running|gym|training|workout|jogger|track|sport)\b/.test(lower)) return ['sporty', 'casual'];
+  if (/\b(blazer|polo|chino|loafer|smart casual)\b/.test(lower)) return ['smart_casual', 'casual'];
+  return ['casual'];
 }
 
 function inferMerchant(hostname: string): 'myntra' | 'ajio' | 'zudio' | 'amazon' | 'other' {
@@ -178,14 +298,128 @@ function inferMerchant(hostname: string): 'myntra' | 'ajio' | 'zudio' | 'amazon'
   return 'other';
 }
 
+function extractMyntraStyleId(parsedUrl: URL): string | null {
+  const m = parsedUrl.pathname.match(/\/(\d{6,10})(?:\/buy)?\/?$/i);
+  return m?.[1] ?? null;
+}
+
+function sanitizeSourceUrl(parsedUrl: URL, merchant: string, myntraStyleId: string | null): string {
+  if (merchant === 'myntra' && myntraStyleId) {
+    return `https://www.myntra.com/${myntraStyleId}`;
+  }
+  const clean = new URL(parsedUrl.toString());
+  for (const key of Array.from(clean.searchParams.keys())) {
+    if (PRIVACY_QUERY_PARAMS.has(key.toLowerCase())) {
+      clean.searchParams.delete(key);
+    }
+  }
+  return clean.toString();
+}
+
+function extractQueryParamName(parsedUrl: URL): string {
+  const candidates = ['productName', 'product_name', 'title', 'name', 'itemName', 'p'];
+  for (const key of candidates) {
+    const val = parsedUrl.searchParams.get(key);
+    if (val && val.trim().length > 2) {
+      return val.trim().replace(/\s+/g, ' ').slice(0, 100);
+    }
+  }
+  return '';
+}
+
 function parsePrice(raw: unknown): number | null {
-  if (typeof raw === 'number' && Number.isFinite(raw)) return Math.round(raw);
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return Math.round(raw);
   if (typeof raw === 'string') {
     const cleaned = raw.replace(/[^0-9.]/g, '');
     const num = Number(cleaned);
     if (Number.isFinite(num) && num > 0) return Math.round(num);
   }
   return null;
+}
+
+function resolveMyntraImage(raw: string | null | undefined): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  if (raw.startsWith('http://') || raw.startsWith('https://')) {
+    return raw
+      .replace('($height)', '1080')
+      .replace('($width)', '810')
+      .replace('($qualityPercentage)', '85');
+  }
+  return null;
+}
+
+interface ParsedPartial {
+  name?: string;
+  image_url?: string | null;
+  color?: string | null;
+  fit?: string | null;
+  rise?: string | null;
+  inseam_in?: number | null;
+  price?: number | null;
+  category?: 'top' | 'bottom' | 'footwear' | 'layer';
+  sub_category?: string;
+}
+
+function parseMyntraPdpData(pdp: Record<string, unknown>): ParsedPartial {
+  const rawName = typeof pdp.name === 'string' ? pdp.name.trim() : '';
+  const priceObj = pdp.price as Record<string, unknown> | undefined;
+  const price =
+    parsePrice(priceObj?.discounted) ||
+    parsePrice(priceObj?.mrp) ||
+    parsePrice(pdp.mrp);
+
+  const media = pdp.media as { albums?: Array<{ images?: Array<{ src?: string }> }> } | undefined;
+  const firstImg = media?.albums?.[0]?.images?.[0]?.src;
+  const image_url = resolveMyntraImage(firstImg);
+
+  const baseColour = typeof pdp.baseColour === 'string' ? pdp.baseColour : '';
+  const attrs = (pdp.articleAttributes ?? {}) as Record<string, unknown>;
+  const attrText = Object.values(attrs)
+    .filter((v) => typeof v === 'string')
+    .join(' ');
+  const combined = `${rawName} ${baseColour} ${attrText}`;
+  const { fit, rise } = extractFitAndRise(combined);
+  const inferred = inferCategory(combined);
+
+  return {
+    name: rawName ? rawName.slice(0, 100) : undefined,
+    image_url,
+    color: normalizeColor(baseColour) || normalizeColor(combined),
+    fit,
+    rise,
+    inseam_in: extractInseam(combined),
+    price,
+    category: inferred.category,
+    sub_category: inferred.sub_category,
+  };
+}
+
+async function fetchMyntraGateway(styleId: string, signal: AbortSignal): Promise<ParsedPartial | null> {
+  try {
+    const res = await fetch(`https://www.myntra.com/gateway/v2/product/${styleId}`, {
+      signal,
+      headers: {
+        Accept: 'application/json, text/plain, */*',
+        'Accept-Language': 'en-IN,en;q=0.9',
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Referer: `https://www.myntra.com/${styleId}`,
+        Origin: 'https://www.myntra.com',
+        'x-meta-app': 'channel=web',
+        'x-requested-with': 'browser',
+      },
+    });
+    if (!res.ok) return null;
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('json')) return null;
+    const json = (await res.json()) as Record<string, unknown>;
+    const pdp = (json.style ?? json.pdpData ?? json) as Record<string, unknown>;
+    if (!pdp || typeof pdp !== 'object') return null;
+    const parsed = parseMyntraPdpData(pdp);
+    return parsed.name || parsed.image_url ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -211,54 +445,116 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   const merchant = inferMerchant(parsedUrl.hostname);
-  // Fallback hint from URL path slug if fetch gets blocked
-  const slugHint = decodeURIComponent(parsedUrl.pathname).replace(/[-_/]+/g, ' ');
+  const myntraStyleId = merchant === 'myntra' ? extractMyntraStyleId(parsedUrl) : null;
+  const cleanSourceUrl = sanitizeSourceUrl(parsedUrl, merchant, myntraStyleId);
+
+  // Extract instant hints from query params (e.g. Myntra order link ?productName=...) and pathname slug
+  const queryName = extractQueryParamName(parsedUrl);
+  const slugHint = decodeURIComponent(parsedUrl.pathname).replace(/[-_/]+/g, ' ').trim();
+  const queryColor =
+    parsedUrl.searchParams.get('color') || parsedUrl.searchParams.get('colour') || '';
+  const hintCombined = [queryName, queryColor, slugHint].filter(Boolean).join(' ');
+
+  const fallbackMeta = () => {
+    const inferred = inferCategory(hintCombined);
+    const { fit, rise } = extractFitAndRise(hintCombined);
+    const color = normalizeColor(queryColor) || normalizeColor(hintCombined);
+    const occasion = inferOccasion(hintCombined);
+    const hasName = Boolean(queryName);
+    return {
+      ok: false,
+      reason: hasName ? 'partial_from_url' : 'blocked_or_empty',
+      source_url: cleanSourceUrl,
+      merchant,
+      name: queryName,
+      image_url: null,
+      color,
+      fit,
+      rise,
+      inseam_in: extractInseam(hintCombined),
+      price: null,
+      category: inferred.category,
+      sub_category: inferred.sub_category,
+      occasion,
+      needs_manual_input: true,
+      note: hasName
+        ? `Got product name & category from the link (${merchant} blocked photo/price). Upload a screenshot to grab the image & price, or save now.`
+        : "Couldn't read this link automatically. Upload a screenshot of the product page to auto-tag it.",
+    };
+  };
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 8000);
+  const timeout = setTimeout(() => controller.abort(), 7500);
 
   try {
-    const response = await fetch(parsedUrl.toString(), {
+    // Strategy 1: Myntra gateway JSON endpoint (cleanest data when not bot-blocked)
+    if (merchant === 'myntra' && myntraStyleId) {
+      const gw = await fetchMyntraGateway(myntraStyleId, controller.signal);
+      if (gw?.name && gw?.image_url) {
+        const mergedText = `${gw.name} ${hintCombined}`;
+        res.status(200).json({
+          ok: true,
+          source_url: cleanSourceUrl,
+          merchant,
+          name: gw.name,
+          image_url: gw.image_url,
+          color: gw.color ?? normalizeColor(hintCombined),
+          fit: gw.fit ?? extractFitAndRise(hintCombined).fit,
+          rise: gw.rise ?? extractFitAndRise(hintCombined).rise,
+          inseam_in: gw.inseam_in ?? extractInseam(hintCombined),
+          price: gw.price ?? null,
+          category: gw.category ?? inferCategory(mergedText).category,
+          sub_category: gw.sub_category ?? inferCategory(mergedText).sub_category,
+          occasion: inferOccasion(mergedText),
+          needs_manual_input: !gw.color || !gw.fit,
+          note:
+            !gw.color || !gw.fit
+              ? 'Imported from Myntra — fill any missing color or fit.'
+              : undefined,
+        });
+        return;
+      }
+    }
+
+    // Strategy 2: HTML fetch (use clean canonical URL for Myntra to avoid order-link redirects)
+    const targetUrl =
+      merchant === 'myntra' && myntraStyleId ? cleanSourceUrl : parsedUrl.toString();
+
+    const response = await fetch(targetUrl, {
       signal: controller.signal,
       redirect: 'follow',
       headers: {
         'User-Agent':
-          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1',
-        Accept: 'text/html,application/xhtml+xml',
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'en-IN,en;q=0.9',
       },
     });
 
     if (!response.ok) {
-      const { category, sub_category } = inferCategory(slugHint);
-      const { fit, rise } = extractFitAndRise(slugHint);
-      res.status(200).json({
-        ok: false,
-        reason: 'blocked_or_empty',
-        source_url: parsedUrl.toString(),
-        merchant,
-        name: '',
-        image_url: null,
-        color: normalizeColor(slugHint),
-        fit,
-        rise,
-        inseam_in: extractInseam(slugHint),
-        price: null,
-        category,
-        sub_category,
-        needs_manual_input: true,
-        note: `Site returned HTTP ${response.status}. Upload a screenshot to auto-tag it.`,
-      });
+      res.status(200).json(fallbackMeta());
       return;
     }
 
     const html = await response.text();
+
+    // Strategy 2a: Myntra embedded `window.__myx` state
+    let myx: ParsedPartial | null = null;
+    if (merchant === 'myntra' && html.includes('window.__myx')) {
+      const root = extractBalancedJsonObject(html, 'window.__myx =');
+      const pdp = (root?.pdpData ?? null) as Record<string, unknown> | null;
+      if (pdp) myx = parseMyntraPdpData(pdp);
+    }
+
+    // Strategy 2b: JSON-LD + OpenGraph meta tags
     const ld = extractJsonLdProduct(html);
     const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
 
     const rawName =
+      myx?.name ||
       (typeof ld?.name === 'string' ? ld.name : null) ||
       getMetaContent(html, 'og:title') ||
+      queryName ||
       (titleMatch?.[1] ? titleMatch[1].trim() : '') ||
       '';
 
@@ -266,6 +562,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const ldImage = ld?.image;
     const image_url =
+      myx?.image_url ||
       getMetaContent(html, 'og:image') ||
       (typeof ldImage === 'string'
         ? ldImage
@@ -275,26 +572,36 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const offers = ld?.offers as Record<string, unknown> | undefined;
     const price =
-      parsePrice(offers?.price) ||
-      parsePrice(getMetaContent(html, 'product:price:amount')) ||
-      parsePrice(getMetaContent(html, 'og:price:amount'));
+      myx?.price ??
+      (parsePrice(offers?.price) ||
+        parsePrice(getMetaContent(html, 'product:price:amount')) ||
+        parsePrice(getMetaContent(html, 'og:price:amount')));
 
-    // Lean analysis strictly for color, fit/rise/inseam, and category
-    const combinedText = `${name} ${slugHint} ${typeof ld?.color === 'string' ? ld.color : ''}`;
+    const combinedText = `${name} ${hintCombined} ${typeof ld?.color === 'string' ? ld.color : ''}`;
     const color =
+      myx?.color ||
       (typeof ld?.color === 'string' ? normalizeColor(ld.color) : null) ||
       normalizeColor(combinedText);
-    const { fit, rise } = extractFitAndRise(combinedText);
-    const inseam_in = extractInseam(html.slice(0, 120000));
-    const { category, sub_category } = inferCategory(combinedText);
+    const { fit, rise } = myx?.fit || myx?.rise
+      ? { fit: myx.fit ?? null, rise: myx.rise ?? null }
+      : extractFitAndRise(combinedText);
+    const inseam_in = myx?.inseam_in ?? extractInseam(html.slice(0, 120000));
+    const inferred = myx?.category
+      ? { category: myx.category, sub_category: myx.sub_category ?? 'general' }
+      : inferCategory(combinedText);
+    const occasion = inferOccasion(combinedText);
 
     const blockedOrEmpty = !name || !image_url;
     const needs_manual_input = blockedOrEmpty || !color || !fit;
 
     res.status(200).json({
       ok: !blockedOrEmpty,
-      reason: blockedOrEmpty ? 'blocked_or_empty' : undefined,
-      source_url: parsedUrl.toString(),
+      reason: blockedOrEmpty
+        ? name
+          ? 'partial_from_url'
+          : 'blocked_or_empty'
+        : undefined,
+      source_url: cleanSourceUrl,
       merchant,
       name,
       image_url,
@@ -303,35 +610,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       rise,
       inseam_in,
       price,
-      category,
-      sub_category,
+      category: inferred.category,
+      sub_category: inferred.sub_category,
+      occasion,
       needs_manual_input,
       note: blockedOrEmpty
-        ? 'Couldn\'t read this link automatically. Upload a screenshot of the product page to auto-tag it.'
+        ? name
+          ? `Got product name & category from the link (${merchant} blocked photo/price). Upload a screenshot to grab the image & price, or save now.`
+          : "Couldn't read this link automatically. Upload a screenshot of the product page to auto-tag it."
         : needs_manual_input
           ? 'Extracted what was available — fill any missing color, fit, or inseam.'
           : undefined,
     });
   } catch {
-    const { category, sub_category } = inferCategory(slugHint);
-    const { fit, rise } = extractFitAndRise(slugHint);
-    res.status(200).json({
-      ok: false,
-      reason: 'blocked_or_empty',
-      source_url: parsedUrl.toString(),
-      merchant,
-      name: '',
-      image_url: null,
-      color: normalizeColor(slugHint),
-      fit,
-      rise,
-      inseam_in: extractInseam(slugHint),
-      price: null,
-      category,
-      sub_category,
-      needs_manual_input: true,
-      note: 'Couldn\'t read this link automatically. Upload a screenshot of the product page to auto-tag it.',
-    });
+    res.status(200).json(fallbackMeta());
   } finally {
     clearTimeout(timeout);
   }

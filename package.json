@@ -14,6 +14,7 @@
   "dependencies": {
     "@google/genai": "^1.0.0",
     "@imgly/background-removal": "^1.5.5",
+    "@mediapipe/tasks-vision": "^1.5.0",
     "@supabase/supabase-js": "^2.49.1",
     "browser-image-compression": "^2.0.2",
     "dexie": "^4.4.7",

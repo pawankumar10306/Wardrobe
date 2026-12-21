@@ -82,7 +82,9 @@ export const NextBuyView: React.FC<NextBuyViewProps> = ({
       showToast(
         res.ok
           ? { message: `Scored product from ${res.merchant}.`, variant: 'success' }
-          : { message: 'Could not read all details — review or fill manually.', variant: 'info' }
+          : res.name
+            ? { message: `Extracted "${res.name}" from link — add price/photo if needed.`, variant: 'info' }
+            : { message: 'Could not read all details — review or fill manually.', variant: 'info' }
       );
     } catch (err) {
       const msg = (err as Error).message || 'Could not evaluate URL.';
@@ -109,7 +111,7 @@ export const NextBuyView: React.FC<NextBuyViewProps> = ({
         fit: draft.fit || null,
         rise: draft.rise || null,
         inseam_in: draft.inseam_in ?? null,
-        occasion: ['casual'],
+        occasion: draft.occasion?.length ? draft.occasion : ['casual'],
         image_url: draft.image_url,
         source_url: draft.source_url,
         price: draft.price,

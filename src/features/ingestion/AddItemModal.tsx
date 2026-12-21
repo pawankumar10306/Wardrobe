@@ -100,6 +100,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
 
   const [urlInput, setUrlInput] = useState('');
   const [scrapeBlocked, setScrapeBlocked] = useState(false);
+  const [scrapeNote, setScrapeNote] = useState<string | null>(null);
   const screenshotInputRef = useRef<HTMLInputElement | null>(null);
   const [duplicateMatch, setDuplicateMatch] = useState<WardrobeItem | null>(null);
 
@@ -138,6 +139,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     setSaving(false);
     setUrlInput('');
     setScrapeBlocked(false);
+    setScrapeNote(null);
     setDuplicateMatch(null);
     setName('');
     setCategory('top');
@@ -233,6 +235,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     setFetchingUrl(true);
     setError(null);
     setScrapeBlocked(false);
+    setScrapeNote(null);
     try {
       const scraped = await importProductFromUrl(rawUrl);
       setSourceUrl(scraped.source_url);
@@ -244,14 +247,24 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       if (scraped.rise) setRise(scraped.rise);
       if (scraped.inseam_in) setInseamIn(String(scraped.inseam_in));
       if (scraped.price) setPrice(String(scraped.price));
+      if (scraped.occasion?.length) setOccasion(scraped.occasion);
       setCategory(scraped.category);
       setSubCategory(scraped.sub_category);
       if (!scraped.ok) {
         setScrapeBlocked(true);
+        setScrapeNote(
+          scraped.note ||
+            "Couldn't read this link automatically. Upload a screenshot to auto-tag with AI."
+        );
+      } else if (scraped.note) {
+        setScrapeNote(scraped.note);
       }
     } catch (err) {
       setError((err as Error).message || 'URL import failed.');
       setScrapeBlocked(true);
+      setScrapeNote(
+        "Couldn't read this link automatically. Upload a screenshot to auto-tag with AI."
+      );
     } finally {
       setFetchingUrl(false);
     }
@@ -279,23 +292,29 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   };
 
   /**
-   * Parallel camera pipeline:
+   * Smart garment-only pipeline:
    * 1. Fast resize (~100ms) → show preview immediately
-   * 2. Run AI auto-tagging (Gemini 3.5 Flash-Lite, MINIMAL thinking) in parallel with
-   *    pre-resized background removal so fields populate in ~1-2s instead of waiting for WASM cutout.
+   * 2. Call AI tagger (Gemini 3.5 Flash-Lite, MINIMAL thinking) to get metadata + `garment_box`
+   * 3. Crop to `garment_box` (removes UI/head/other garments/duplicate poses) and run
+   *    clothes-only segmentation (MediaPipe) with @imgly/background-removal fallback + alpha auto-trim.
    */
-  const handleCameraCapture = async (file: File) => {
+  const runGarmentPipeline = async (
+    file: File,
+    opts?: { preserveExistingSourceUrl?: boolean; allowScreenshotFastRead?: boolean }
+  ) => {
     const jobId = ++jobIdRef.current;
     skipCutoutRef.current = false;
     setError(null);
     setDuplicateMatch(null);
     setTagState('working');
     setCutoutState('working');
-    setCutoutStage('Removing bg…');
+    setCutoutStage('Waiting for box…');
 
     let fastImage: ProcessedImage;
     try {
-      fastImage = await prepareFastPreviewImage(file);
+      fastImage = opts?.allowScreenshotFastRead
+        ? await processCheckInSelfie(file)
+        : await prepareFastPreviewImage(file);
       if (jobId !== jobIdRef.current) return;
       setProcessed(fastImage);
       setPreviewObjectUrl(URL.createObjectURL(fastImage.blob));
@@ -307,39 +326,54 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       return;
     }
 
-    // Fire AI tagging immediately in parallel with background removal
-    const tagPromise = tagItemImage(fastImage.base64, fastImage.mimeType)
-      .then((tagged) => {
-        if (jobId !== jobIdRef.current) return;
-        applyTaggedDraft(tagged);
-        setTagState('done');
-      })
-      .catch((err) => {
-        if (jobId !== jobIdRef.current) return;
-        setTagState('error');
-        setError((err as Error).message || 'Auto-tagging failed — you can still fill fields manually.');
-      });
+    let garmentBox: number[] | null = null;
+    let detectedCategory: ItemCategory = category;
 
-    const cutoutPromise = processWardrobeItemImage(file, (stage) => {
-      if (jobId === jobIdRef.current && !skipCutoutRef.current) {
-        setCutoutStage(stage);
-      }
-    })
-      .then((cutout) => {
-        if (jobId !== jobIdRef.current || skipCutoutRef.current) return;
-        setProcessed(cutout);
-        setPreviewObjectUrl(URL.createObjectURL(cutout.blob));
-        setCutoutState('done');
-        setCutoutStage('Cutout ready');
-      })
-      .catch(() => {
-        if (jobId !== jobIdRef.current || skipCutoutRef.current) return;
-        // Keep the fast compressed photo gracefully if bg removal fails
-        setCutoutState('skipped');
-        setCutoutStage('Using original');
+    try {
+      const tagged = await tagItemImage(fastImage.base64, fastImage.mimeType, {
+        sourceUrl: opts?.preserveExistingSourceUrl ? sourceUrl || urlInput || undefined : undefined,
       });
+      if (jobId !== jobIdRef.current) return;
+      applyTaggedDraft(tagged);
+      garmentBox = tagged.garment_box ?? null;
+      detectedCategory = tagged.category ?? category;
+      setScrapeBlocked(false);
+      setScrapeNote(null);
+      setTagState('done');
+    } catch (err) {
+      if (jobId !== jobIdRef.current) return;
+      setTagState('error');
+      setError(
+        (err as Error).message || 'Auto-tagging failed — you can still fill fields manually.'
+      );
+    }
 
-    await Promise.allSettled([tagPromise, cutoutPromise]);
+    if (skipCutoutRef.current || jobId !== jobIdRef.current) return;
+
+    try {
+      const cutout = await processWardrobeItemImage(file, {
+        garmentBox,
+        category: detectedCategory,
+        onProgress: (stage) => {
+          if (jobId === jobIdRef.current && !skipCutoutRef.current) {
+            setCutoutStage(stage);
+          }
+        },
+      });
+      if (jobId !== jobIdRef.current || skipCutoutRef.current) return;
+      setProcessed(cutout);
+      setPreviewObjectUrl(URL.createObjectURL(cutout.blob));
+      setCutoutState('done');
+      setCutoutStage('Cutout ready');
+    } catch {
+      if (jobId !== jobIdRef.current || skipCutoutRef.current) return;
+      setCutoutState('skipped');
+      setCutoutStage('Using original');
+    }
+  };
+
+  const handleCameraCapture = (file: File) => {
+    void runGarmentPipeline(file);
   };
 
   const handleSkipCutout = () => {
@@ -348,33 +382,14 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     setCutoutStage('Using original');
   };
 
-  const handleScreenshotFallback = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleScreenshotFallback = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-
-    const jobId = ++jobIdRef.current;
-    setError(null);
-    setTagState('working');
-    setCutoutState('idle');
-    try {
-      const compressed = await processCheckInSelfie(file);
-      if (jobId !== jobIdRef.current) return;
-      setProcessed(compressed);
-      setPreviewObjectUrl(URL.createObjectURL(compressed.blob));
-
-      const tagged = await tagItemImage(compressed.base64, compressed.mimeType, {
-        sourceUrl: sourceUrl || urlInput || undefined,
-      });
-      if (jobId !== jobIdRef.current) return;
-      applyTaggedDraft(tagged);
-      setScrapeBlocked(false);
-      setTagState('done');
-    } catch (err) {
-      if (jobId !== jobIdRef.current) return;
-      setTagState('error');
-      setError((err as Error).message || 'Screenshot tagging failed.');
-    }
+    void runGarmentPipeline(file, {
+      preserveExistingSourceUrl: true,
+      allowScreenshotFastRead: true,
+    });
   };
 
   const toggleOccasion = (occ: string) => {
@@ -482,7 +497,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             </h2>
             {!isEditing && (
               <p className="text-[11px] text-taupe">
-                Auto-tags in parallel while the cutout finishes
+                Auto-tags, crops &amp; keeps only the garment
               </p>
             )}
           </div>
@@ -607,8 +622,8 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
                   {scrapeBlocked && (
                     <div className="space-y-2 rounded-xl border border-ochre/30 bg-ochre-soft p-3 text-xs text-ochre">
                       <p>
-                        Couldn&apos;t read this link automatically. Upload a screenshot to auto-tag
-                        with AI.
+                        {scrapeNote ||
+                          "Couldn't read this link automatically. Upload a screenshot to auto-tag with AI."}
                       </p>
                       <input
                         ref={screenshotInputRef}
@@ -637,13 +652,39 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
                       <img
                         src={previewUrl || imageUrl}
                         alt="Product preview"
-                        className="h-14 w-14 rounded-lg bg-cream object-contain"
+                        className="h-16 w-16 shrink-0 rounded-lg bg-cream object-contain p-1"
                       />
-                      <p className="line-clamp-2 text-[11px] text-taupe">
-                        {previewUrl
-                          ? `Screenshot ready (${processed?.sizeKB} KB)`
-                          : 'Product image linked'}
-                      </p>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {cutoutState !== 'idle' && (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusPillClass(cutoutState)}`}
+                            >
+                              {cutoutState === 'working' && (
+                                <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                              )}
+                              {cutoutState === 'done' && <CheckCircle2 className="h-2.5 w-2.5" />}
+                              {cutoutStage}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-taupe">
+                          <span className="line-clamp-1">
+                            {previewUrl
+                              ? `${processed?.sizeKB} KB · ${processed?.width}×${processed?.height}px`
+                              : 'Product image linked'}
+                          </span>
+                          {cutoutState === 'working' && (
+                            <button
+                              type="button"
+                              onClick={handleSkipCutout}
+                              className="shrink-0 font-semibold text-cognac underline underline-offset-2"
+                            >
+                              Skip cutout
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </div>
                   )}
                 </div>

@@ -145,8 +145,10 @@ export function evaluateSuitability(
   }
 
   const affinityHits = profile.color_affinity?.[color] ?? 0;
-  if (affinityHits > 0) {
-    colorScore = Math.min(100, colorScore + Math.min(10, affinityHits * 2));
+  // Avoid echo-chamber bias: do NOT boost colors just because you already wear them often.
+  // Instead, nudge gently toward variety when one color dominates check-ins.
+  if (affinityHits >= 4) {
+    badges.push(`Worn often (${affinityHits}×) — try another shade for variety`);
   }
 
   // Budget score against monthly_budget (default ₹1,700)

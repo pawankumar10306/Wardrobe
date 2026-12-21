@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Shirt, Layers, ScanFace, ShoppingBag, Plus, Lock, RefreshCw } from 'lucide-react';
+import { Shirt, Layers, User, ShoppingBag, Plus, Lock, RefreshCw } from 'lucide-react';
 import { AuthGate } from './components/AuthGate';
 import { ItemCard } from './components/ItemCard';
 import { ConfirmDialog } from './components/ConfirmDialog';
@@ -225,6 +225,10 @@ const WardrobeShell: React.FC<{
     setRecentCheckIns((prev) => [log, ...prev].slice(0, 10));
   }, []);
 
+  const handleProfileUpdated = useCallback((updatedProfile: UserProfile) => {
+    setProfile(updatedProfile);
+  }, []);
+
   const handleLockClick = useCallback(() => {
     onLock();
     showToast({ message: 'Wardrobe locked.', variant: 'info', durationMs: 2200 });
@@ -233,7 +237,7 @@ const WardrobeShell: React.FC<{
   const navItems: Array<{ id: TabId; label: string; icon: React.ReactNode; badge?: number }> = [
     { id: 'wardrobe', label: 'Wardrobe', icon: <Shirt className="h-5 w-5" /> },
     { id: 'pair', label: 'Pair', icon: <Layers className="h-5 w-5" /> },
-    { id: 'checkin', label: 'Check-in', icon: <ScanFace className="h-5 w-5" /> },
+    { id: 'checkin', label: 'Me', icon: <User className="h-5 w-5" /> },
     {
       id: 'buy',
       label: 'Buy',
@@ -390,6 +394,7 @@ const WardrobeShell: React.FC<{
             profile={profile}
             recentCheckIns={recentCheckIns}
             onUpdated={handleCheckInUpdated}
+            onProfileUpdated={handleProfileUpdated}
           />
         )}
 
