@@ -1,6 +1,6 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { verifyAppKey, handleCorsAndMethod } from './_auth';
+import { verifyAppKey, handleCorsAndMethod } from './_auth.js';
 
 function stripDataUrlPrefix(input: string): string {
   const idx = input.indexOf(',');

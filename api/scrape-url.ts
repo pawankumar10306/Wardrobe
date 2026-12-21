@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { verifyAppKey, handleCorsAndMethod } from './_auth';
+import { verifyAppKey, handleCorsAndMethod } from './_auth.js';
 
 const KNOWN_COLORS = [
   'charcoal',

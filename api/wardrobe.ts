@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { verifyAppKey, handleCorsAndMethod } from './_auth';
-import { getServiceSupabase, STORAGE_BUCKET, attachSignedUrls } from './_supabase';
+import { verifyAppKey, handleCorsAndMethod } from './_auth.js';
+import { getServiceSupabase, STORAGE_BUCKET, attachSignedUrls } from './_supabase.js';
 
 const MAX_UPLOAD_BYTES = 500 * 1024; // 500 KB strict safety cap (target is 40-100 KB WebP)
 
