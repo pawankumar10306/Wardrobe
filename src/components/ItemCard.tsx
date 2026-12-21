@@ -1,6 +1,7 @@
 import React from 'react';
 import { Trash2, CheckCircle2, Scissors, Shirt, Pencil, Loader2 } from 'lucide-react';
 import { getHemBadge } from '../features/advisor/fitRules';
+import { getColorSwatch } from '../lib/colors';
 import type { WardrobeItem } from '../lib/types';
 
 interface ItemCardProps {
@@ -56,16 +57,31 @@ export const ItemCard: React.FC<ItemCardProps> = React.memo(({
           </span>
         ) : null}
 
-        {onEdit && !item.pending_sync && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => onEdit(item)}
-            aria-label={`Edit ${item.name}`}
-            className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full border border-sand/80 bg-cream/90 text-taupe shadow-sm backdrop-blur-sm transition hover:bg-cream hover:text-espresso active:scale-95 disabled:opacity-50"
-          >
-            <Pencil className="h-3.5 w-3.5" />
-          </button>
+        {(onEdit || onDelete) && (
+          <div className="absolute right-2 top-2 flex flex-col gap-1.5">
+            {onEdit && !item.pending_sync && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onEdit(item)}
+                aria-label={`Edit ${item.name}`}
+                className="flex h-7 w-7 items-center justify-center rounded-full border border-sand/80 bg-cream/90 text-taupe shadow-sm backdrop-blur-sm transition hover:bg-cream hover:text-espresso active:scale-95 disabled:opacity-50"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            )}
+            {onDelete && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => onDelete(item)}
+                aria-label={`Delete ${item.name}`}
+                className="flex h-7 w-7 items-center justify-center rounded-full border border-sand/80 bg-cream/90 text-clay shadow-sm backdrop-blur-sm transition hover:border-rust/30 hover:bg-rust-soft hover:text-rust active:scale-95 disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -82,15 +98,38 @@ export const ItemCard: React.FC<ItemCardProps> = React.memo(({
         </div>
 
         <div className="flex flex-wrap gap-1">
-          <span className="inline-flex items-center gap-1 rounded-full bg-oat/80 px-2 py-0.5 text-[10px] font-medium capitalize text-espresso">
-            {item.hex_color && (
+          {(() => {
+            const accents = (item.secondary_colors ?? []).filter(
+              (c) => c && c.toLowerCase() !== item.color.toLowerCase()
+            );
+            const allLabels = [item.color, ...accents]
+              .map((c) => c.replace(/_/g, ' '))
+              .join(', ');
+            return (
               <span
-                className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-espresso/15"
-                style={{ backgroundColor: item.hex_color }}
-              />
-            )}
-            {item.color.replace(/_/g, ' ')}
-          </span>
+                title={allLabels}
+                className="inline-flex items-center gap-1 rounded-full bg-oat/80 px-2 py-0.5 text-[10px] font-medium capitalize text-espresso"
+              >
+                <span className="inline-flex items-center -space-x-1">
+                  <span
+                    className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-cream"
+                    style={{ backgroundColor: getColorSwatch(item.color, item.hex_color) }}
+                  />
+                  {accents.map((accent) => (
+                    <span
+                      key={accent}
+                      className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border border-cream"
+                      style={{ backgroundColor: getColorSwatch(accent) }}
+                    />
+                  ))}
+                </span>
+                <span>
+                  {item.color.replace(/_/g, ' ')}
+                  {accents.length > 0 ? ` +${accents.length}` : ''}
+                </span>
+              </span>
+            );
+          })()}
           {item.fit && (
             <span className="rounded-full bg-sage-soft px-2 py-0.5 text-[10px] font-medium capitalize text-sage">
               {item.fit.replace(/_/g, ' ')}
@@ -105,34 +144,21 @@ export const ItemCard: React.FC<ItemCardProps> = React.memo(({
           </div>
         )}
 
-        {(onDelete || (onMarkOwned && item.status === 'wishlist')) && (
-          <div className="mt-auto flex items-center justify-end gap-1 pt-1">
-            {onMarkOwned && item.status === 'wishlist' && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => onMarkOwned(item)}
-                className="flex items-center gap-1 rounded-lg bg-sage-soft px-2.5 py-1.5 text-[11px] font-semibold text-sage transition hover:bg-sage/20 active:scale-95 disabled:opacity-50"
-              >
-                {busy ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <CheckCircle2 className="h-3 w-3" />
-                )}
-                Own
-              </button>
-            )}
-            {onDelete && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => onDelete(item)}
-                aria-label={`Delete ${item.name}`}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-clay transition hover:bg-rust-soft hover:text-rust active:scale-95 disabled:opacity-50"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            )}
+        {onMarkOwned && item.status === 'wishlist' && (
+          <div className="mt-auto flex items-center justify-end pt-1">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onMarkOwned(item)}
+              className="flex items-center gap-1 rounded-lg bg-sage-soft px-2.5 py-1.5 text-[11px] font-semibold text-sage transition hover:bg-sage/20 active:scale-95 disabled:opacity-50"
+            >
+              {busy ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <CheckCircle2 className="h-3 w-3" />
+              )}
+              Own
+            </button>
           </div>
         )}
       </div>

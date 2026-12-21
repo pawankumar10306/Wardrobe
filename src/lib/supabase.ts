@@ -145,6 +145,7 @@ export interface CreateItemPayload {
   category: WardrobeItem['category'];
   sub_category: string;
   color: string;
+  secondary_colors?: string[];
   hex_color?: string | null;
   fit?: string | null;
   rise?: string | null;

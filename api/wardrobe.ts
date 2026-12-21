@@ -11,6 +11,22 @@ function normalizeMime(mime?: string): { mime: string; ext: string } {
   return { mime: 'image/webp', ext: 'webp' };
 }
 
+function sanitizeSecondaryColors(raw: unknown, primaryColor: string): string[] {
+  if (!Array.isArray(raw)) return [];
+  const primary = primaryColor.toLowerCase().trim();
+  const seen = new Set<string>([primary]);
+  const out: string[] = [];
+  for (const entry of raw) {
+    const c = String(entry ?? '').toLowerCase().trim().replace(/[-\s]+/g, '_');
+    if (c && !seen.has(c)) {
+      seen.add(c);
+      out.push(c);
+      if (out.length >= 3) break;
+    }
+  }
+  return out;
+}
+
 function stripDataUrlPrefix(input: string): string {
   const idx = input.indexOf(',');
   return input.startsWith('data:') && idx !== -1 ? input.slice(idx + 1) : input;
@@ -228,6 +244,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const rawHex = typeof body.hex_color === 'string' ? body.hex_color.trim() : '';
       const hex_color = /^#[0-9a-fA-F]{6}$/.test(rawHex) ? rawHex.toUpperCase() : null;
 
+      const primaryColor =
+        typeof body.color === 'string' && body.color.trim()
+          ? body.color.trim().toLowerCase()
+          : 'neutral';
+      const secondary_colors = sanitizeSecondaryColors(body.secondary_colors, primaryColor);
+
       const { data: created, error: insertErr } = await supabase
         .from('wardrobe_items')
         .insert({
@@ -237,10 +259,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             typeof body.sub_category === 'string' && body.sub_category.trim()
               ? body.sub_category.trim().toLowerCase()
               : 'general',
-          color:
-            typeof body.color === 'string' && body.color.trim()
-              ? body.color.trim().toLowerCase()
-              : 'neutral',
+          color: primaryColor,
+          secondary_colors,
           hex_color,
           fit: typeof body.fit === 'string' && body.fit.trim() ? body.fit.trim().toLowerCase() : null,
           rise:
@@ -323,6 +343,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         'category',
         'sub_category',
         'color',
+        'secondary_colors',
         'hex_color',
         'fit',
         'rise',
@@ -336,6 +357,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (body[key] !== undefined) {
           patch[key] = body[key];
         }
+      }
+      if (patch.secondary_colors !== undefined) {
+        patch.secondary_colors = sanitizeSecondaryColors(
+          patch.secondary_colors,
+          typeof patch.color === 'string' ? patch.color : ''
+        );
       }
 
       const { data: updated, error } = await supabase

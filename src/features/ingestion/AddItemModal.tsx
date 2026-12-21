@@ -21,6 +21,7 @@ import {
 } from './imageProcessor';
 import { importProductFromUrl } from './urlImporter';
 import { evaluateSuitability, findDuplicateOwnedItem } from '../advisor/fitRules';
+import { getColorSwatch, normalizeColorToken } from '../../lib/colors';
 import type { ItemCategory, ItemStatus, UserProfile, WardrobeItem } from '../../lib/types';
 
 interface AddItemModalProps {
@@ -31,6 +32,7 @@ interface AddItemModalProps {
   profile: UserProfile;
   existingItems: WardrobeItem[];
   initialUrl?: string | null;
+  initialFile?: File | null;
   defaultStatus?: ItemStatus;
   editingItem?: WardrobeItem | null;
 }
@@ -78,6 +80,7 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   profile,
   existingItems,
   initialUrl,
+  initialFile = null,
   defaultStatus = 'owned',
   editingItem = null,
 }) => {
@@ -108,6 +111,8 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   const [category, setCategory] = useState<ItemCategory>('top');
   const [subCategory, setSubCategory] = useState('shirt');
   const [color, setColor] = useState('white');
+  const [secondaryColors, setSecondaryColors] = useState<string[]>([]);
+  const [accentInput, setAccentInput] = useState('');
   const [hexColor, setHexColor] = useState('');
   const [fit, setFit] = useState('');
   const [rise, setRise] = useState('');
@@ -145,6 +150,8 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     setCategory('top');
     setSubCategory('shirt');
     setColor('white');
+    setSecondaryColors([]);
+    setAccentInput('');
     setHexColor('');
     setFit('');
     setRise('');
@@ -172,6 +179,8 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       setCategory(editingItem.category);
       setSubCategory(editingItem.sub_category);
       setColor(editingItem.color);
+      setSecondaryColors(editingItem.secondary_colors ?? []);
+      setAccentInput('');
       setHexColor(editingItem.hex_color ?? '');
       setFit(editingItem.fit ?? '');
       setRise(editingItem.rise ?? '');
@@ -183,14 +192,23 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       setItemStatus(editingItem.status);
     } else {
       resetForm(defaultStatus);
-      if (initialUrl) {
+      if (initialFile) {
+        setMode('camera');
+        if (initialUrl) {
+          setUrlInput(initialUrl);
+          setSourceUrl(initialUrl);
+        }
+        void runGarmentPipeline(initialFile, {
+          preserveExistingSourceUrl: Boolean(initialUrl),
+        });
+      } else if (initialUrl) {
         setMode('url');
         setUrlInput(initialUrl);
         void runUrlImport(initialUrl);
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, editingItem?.id, defaultStatus, initialUrl]);
+  }, [open, editingItem?.id, defaultStatus, initialUrl, initialFile]);
 
   // Cleanup object URL on unmount
   useEffect(() => {
@@ -283,6 +301,15 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     if (tagged.category) setCategory(tagged.category);
     if (tagged.sub_category) setSubCategory(tagged.sub_category);
     if (tagged.color) setColor(tagged.color);
+    if (Array.isArray(tagged.secondary_colors)) {
+      const primary = (tagged.color || color).toLowerCase().trim();
+      setSecondaryColors(
+        tagged.secondary_colors
+          .map(normalizeColorToken)
+          .filter((c) => c && c !== primary)
+          .slice(0, 3)
+      );
+    }
     if (tagged.hex_color) setHexColor(tagged.hex_color);
     if (tagged.fit) setFit(tagged.fit);
     if (tagged.rise) setRise(tagged.rise);
@@ -398,16 +425,32 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     );
   };
 
+  const addAccentColor = (raw: string) => {
+    const token = normalizeColorToken(raw);
+    const primary = normalizeColorToken(color);
+    if (!token || token === primary || secondaryColors.includes(token) || secondaryColors.length >= 3) {
+      return;
+    }
+    setSecondaryColors((prev) => [...prev, token]);
+    setAccentInput('');
+  };
+
+  const removeAccentColor = (target: string) => {
+    setSecondaryColors((prev) => prev.filter((c) => c !== target));
+  };
+
   const persistItem = async () => {
     setSaving(true);
     setError(null);
     setDuplicateMatch(null);
 
+    const primaryClean = color.trim().toLowerCase() || 'neutral';
     const payloadBase = {
       name: name.trim(),
       category,
       sub_category: subCategory.trim().toLowerCase() || 'general',
-      color: color.trim().toLowerCase() || 'neutral',
+      color: primaryClean,
+      secondary_colors: secondaryColors.filter((c) => c !== primaryClean).slice(0, 3),
       hex_color: /^#[0-9a-fA-F]{6}$/.test(hexColor.trim()) ? hexColor.trim().toUpperCase() : null,
       fit: fit.trim().toLowerCase() || null,
       rise: category === 'bottom' ? rise.trim().toLowerCase() || null : null,
@@ -801,16 +844,14 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
                   htmlFor="item-color"
                   className="mb-1 block text-[11px] font-medium text-taupe"
                 >
-                  Color
+                  Primary Color
                 </label>
                 <div className="flex items-center gap-1.5">
-                  {/^#[0-9a-fA-F]{6}$/.test(hexColor) && (
-                    <span
-                      className="h-6 w-6 shrink-0 rounded-full border border-espresso/15"
-                      style={{ backgroundColor: hexColor }}
-                      title={hexColor}
-                    />
-                  )}
+                  <span
+                    className="h-6 w-6 shrink-0 rounded-full border border-espresso/15"
+                    style={{ backgroundColor: getColorSwatch(color, hexColor) }}
+                    title={hexColor || color}
+                  />
                   <input
                     id="item-color"
                     list="color-options"
@@ -845,6 +886,71 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
                     <option key={opt} value={opt} />
                   ))}
                 </datalist>
+              </div>
+            </div>
+
+            {/* Optional Accent Colors (for colourblocked / multi-color items) */}
+            <div>
+              <div className="mb-1 flex items-center justify-between">
+                <label
+                  htmlFor="item-accent-color"
+                  className="text-[11px] font-medium text-taupe"
+                >
+                  Accent Colors <span className="text-clay">(multi-color, optional)</span>
+                </label>
+                <span className="text-[10px] tabular-nums text-clay">
+                  {secondaryColors.length}/3
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {secondaryColors.map((accent) => (
+                  <span
+                    key={accent}
+                    className="inline-flex items-center gap-1 rounded-full border border-sand bg-oat/80 px-2.5 py-1 text-[11px] font-medium capitalize text-espresso"
+                  >
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-full border border-espresso/15"
+                      style={{ backgroundColor: getColorSwatch(accent) }}
+                    />
+                    {accent.replace(/_/g, ' ')}
+                    <button
+                      type="button"
+                      aria-label={`Remove ${accent}`}
+                      onClick={() => removeAccentColor(accent)}
+                      className="ml-0.5 text-clay hover:text-rust"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+                {secondaryColors.length < 3 && (
+                  <div className="flex items-center gap-1">
+                    <input
+                      id="item-accent-color"
+                      list="color-options"
+                      type="text"
+                      value={accentInput}
+                      onChange={(e) => setAccentInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          addAccentColor(accentInput);
+                        }
+                      }}
+                      placeholder="+ navy, grey"
+                      className="w-28 rounded-full border border-dashed border-sand bg-linen/70 px-2.5 py-1 text-[11px] outline-none transition focus:border-cognac focus:bg-cream"
+                    />
+                    {accentInput.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => addAccentColor(accentInput)}
+                        className="rounded-full bg-espresso px-2.5 py-1 text-[10px] font-semibold text-cream hover:bg-cognac"
+                      >
+                        Add
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
 

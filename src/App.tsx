@@ -5,7 +5,7 @@ import { ItemCard } from './components/ItemCard';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { ToastProvider, useToast } from './components/Toast';
 import { AddItemModal } from './features/ingestion/AddItemModal';
-import { consumeShareTarget } from './features/ingestion/ShareHandler';
+import { consumeSharedPayload } from './features/ingestion/ShareHandler';
 import { OutfitSuggester } from './features/pairing/OutfitSuggester';
 import { CheckInModal } from './features/undertone/CheckInModal';
 import { NextBuyView } from './features/advisor/NextBuyView';
@@ -43,6 +43,7 @@ const WardrobeShell: React.FC<{
   const [addDefaultStatus, setAddDefaultStatus] = useState<ItemStatus>('owned');
   const [editingItem, setEditingItem] = useState<WardrobeItem | null>(null);
   const [sharedUrl, setSharedUrl] = useState<string | null>(null);
+  const [sharedFile, setSharedFile] = useState<File | null>(null);
   const [pendingDelete, setPendingDelete] = useState<WardrobeItem | null>(null);
 
   // Sync incoming background refresh into shell state
@@ -77,15 +78,30 @@ const WardrobeShell: React.FC<{
     void flush();
     window.addEventListener('online', flush);
 
-    const incomingUrl = consumeShareTarget();
-    if (incomingUrl) {
-      setSharedUrl(incomingUrl);
-      setEditingItem(null);
-      setAddDefaultStatus('owned');
-      setShowAdd(true);
-    }
+    const checkIncomingShare = async () => {
+      const payload = await consumeSharedPayload();
+      if (payload && (payload.file || payload.url)) {
+        setSharedFile(payload.file);
+        setSharedUrl(payload.url);
+        setEditingItem(null);
+        setAddDefaultStatus('owned');
+        setShowAdd(true);
+      }
+    };
 
-    return () => window.removeEventListener('online', flush);
+    void checkIncomingShare();
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void checkIncomingShare();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    return () => {
+      window.removeEventListener('online', flush);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
   }, [showToast]);
 
   const ownedItems = useMemo(() => items.filter((i) => i.status === 'owned'), [items]);
@@ -118,12 +134,14 @@ const WardrobeShell: React.FC<{
   const openAddModal = useCallback((defaultStatus: ItemStatus = 'owned') => {
     setEditingItem(null);
     setSharedUrl(null);
+    setSharedFile(null);
     setAddDefaultStatus(defaultStatus);
     setShowAdd(true);
   }, []);
 
   const openEditModal = useCallback((item: WardrobeItem) => {
     setSharedUrl(null);
+    setSharedFile(null);
     setEditingItem(item);
     setShowAdd(true);
   }, []);
@@ -453,6 +471,7 @@ const WardrobeShell: React.FC<{
         onClose={() => {
           setShowAdd(false);
           setSharedUrl(null);
+          setSharedFile(null);
           setEditingItem(null);
         }}
         onCreated={handleCreated}
@@ -460,6 +479,7 @@ const WardrobeShell: React.FC<{
         profile={profile}
         existingItems={items}
         initialUrl={sharedUrl}
+        initialFile={sharedFile}
         defaultStatus={addDefaultStatus}
         editingItem={editingItem}
       />

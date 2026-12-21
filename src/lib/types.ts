@@ -35,6 +35,7 @@ export interface WardrobeItem {
   category: ItemCategory;
   sub_category: string;
   color: string;
+  secondary_colors?: string[];
   hex_color?: string | null;
   fit?: string | null;
   rise?: string | null;
@@ -93,6 +94,7 @@ export interface TaggedItemDraft {
   category: ItemCategory;
   sub_category: string;
   color: string;
+  secondary_colors?: string[];
   hex_color?: string | null;
   fit?: string | null;
   rise?: string | null;

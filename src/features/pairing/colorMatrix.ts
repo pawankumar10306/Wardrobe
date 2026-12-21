@@ -82,16 +82,41 @@ export function getColorPairScore(topColorRaw: string, bottomColorRaw: string): 
   return { score: 62, reason: 'Experimental color pairing' };
 }
 
-function getFootwearBonus(footwear: WardrobeItem | undefined, topColor: string, bottomColor: string): number {
-  if (!footwear) return 0;
-  const fc = normalizeColor(footwear.color);
-  if (fc === 'white' || fc === 'black' || fc === 'brown' || fc === 'tan' || fc === 'grey') {
-    return 6;
+function getFootwearBonus(
+  footwear: WardrobeItem | undefined,
+  topColor: string,
+  bottomColor: string
+): { bonus: number; reason?: string } {
+  if (!footwear) return { bonus: 0 };
+  const allShoeColors = [
+    normalizeColor(footwear.color),
+    ...(footwear.secondary_colors ?? []).map((c) => normalizeColor(c)),
+  ];
+  const uniqueColors = Array.from(new Set(allShoeColors.filter((c) => c && c !== 'neutral')));
+  const topNorm = normalizeColor(topColor);
+  const bottomNorm = normalizeColor(bottomColor);
+
+  const hasNeutralAnchor = uniqueColors.some(
+    (c) => c === 'white' || c === 'black' || c === 'brown' || c === 'tan' || c === 'grey' || c === 'cream'
+  );
+  const accentMatch = uniqueColors.find((c) => c === topNorm || c === bottomNorm);
+
+  if (hasNeutralAnchor && accentMatch && accentMatch !== normalizeColor(footwear.color)) {
+    return {
+      bonus: 8,
+      reason: `Shoe accents echo ${accentMatch.replace(/_/g, ' ')}`,
+    };
   }
-  if (fc === normalizeColor(topColor) || fc === normalizeColor(bottomColor)) {
-    return 4;
+  if (hasNeutralAnchor) {
+    return { bonus: 6 };
   }
-  return 2;
+  if (accentMatch) {
+    return {
+      bonus: 5,
+      reason: `Shoe matches ${accentMatch.replace(/_/g, ' ')}`,
+    };
+  }
+  return { bonus: 2 };
 }
 
 export function generateOutfitSuggestions(
@@ -122,7 +147,9 @@ export function generateOutfitSuggestions(
       const reasons: string[] = [pair.reason];
 
       const footwear = fallbackFootwear[0];
-      const baseRaw = Math.min(100, pair.score + getFootwearBonus(footwear, top.color, bottom.color));
+      const fw = getFootwearBonus(footwear, top.color, bottom.color);
+      if (fw.reason) reasons.push(fw.reason);
+      const baseRaw = Math.min(100, pair.score + fw.bonus);
 
       let appliedBoostPct = 0;
       const topNorm = normalizeColor(top.color);

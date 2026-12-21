@@ -44,6 +44,7 @@ create table if not exists public.wardrobe_items (
   category text not null check (category in ('top', 'bottom', 'footwear', 'layer')),
   sub_category text not null default 'general',
   color text not null default 'neutral',
+  secondary_colors text[] not null default array[]::text[],
   hex_color text, -- e.g., '#556B2F'
   fit text,
   rise text,

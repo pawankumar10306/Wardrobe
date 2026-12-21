@@ -146,6 +146,27 @@ describe('colorMatrix pairing engine', () => {
     expect(pairs[0].top.id).toBe('t1');
     expect(pairs[0].undertoneBoostPct).toBe(15);
   });
+
+  it('matches multi-color footwear accent colors into outfit reasoning', () => {
+    const items: WardrobeItem[] = [
+      makeItem({ id: 't1', name: 'White Shirt', category: 'top', color: 'white', status: 'owned' }),
+      makeItem({ id: 'b1', name: 'Navy Chinos', category: 'bottom', sub_category: 'chinos', color: 'navy', status: 'owned' }),
+      makeItem({
+        id: 'f1',
+        name: 'Red Tape Sneakers',
+        category: 'footwear',
+        sub_category: 'sneakers',
+        color: 'white',
+        secondary_colors: ['navy', 'grey'],
+        status: 'owned',
+      }),
+    ];
+
+    const pairs = generateOutfitSuggestions(items, baseProfile.undertone_scores);
+    expect(pairs.length).toBe(1);
+    expect(pairs[0].reasons.some((r) => r.includes('navy'))).toBe(true);
+    expect(pairs[0].baseScore).toBe(100);
+  });
 });
 
 describe('gapDetector capsule inventory', () => {
