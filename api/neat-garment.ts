@@ -116,10 +116,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       ],
     });
 
-    const outputs = Array.isArray(interaction.outputs) ? interaction.outputs : [];
-    const imageOutput = outputs.find(
-      (part) => part && typeof part === 'object' && 'type' in part && part.type === 'image' && 'data' in part && typeof part.data === 'string' && part.data.length > 0
-    ) as { data: string; mime_type?: string } | undefined;
+    const imageOutput = interaction.output_image;
 
     if (!imageOutput?.data) {
       res.status(502).json({ error: 'Gemini did not return an edited image.' });
