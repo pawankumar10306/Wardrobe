@@ -32,6 +32,32 @@ import type {
 type TabId = 'wardrobe' | 'pair' | 'checkin' | 'buy';
 type StatusFilter = 'all' | 'owned' | 'wishlist' | 'archived';
 
+/**
+ * Shared "optimistic update -> await server confirmation -> rollback on error" shape
+ * used by most item/saved-outfit mutations below, so each handler only has to supply
+ * its own optimistic patch and confirmed-state transform instead of re-deriving the
+ * snapshot/try/catch/rollback boilerplate every time.
+ */
+async function runOptimistic<S>(
+  snapshot: S,
+  setState: React.Dispatch<React.SetStateAction<S>>,
+  optimisticNext: (prev: S) => S,
+  operation: () => Promise<(prev: S) => S>,
+  onError: (err: unknown) => void,
+  onSettled?: () => void
+): Promise<void> {
+  setState(optimisticNext);
+  try {
+    const confirmedNext = await operation();
+    setState(confirmedNext);
+  } catch (err) {
+    setState(snapshot);
+    onError(err);
+  } finally {
+    onSettled?.();
+  }
+}
+
 const WardrobeShell: React.FC<{
   initialData: WardrobeBootstrap;
   isSyncing: boolean;
@@ -218,31 +244,32 @@ const WardrobeShell: React.FC<{
       if (target.neat_image_url) {
         const nextActive: 'original' | 'neat' =
           target.active_image === 'neat' ? 'original' : 'neat';
-        const prevItems = items;
-        setItems((prev) =>
-          prev.map((i) =>
-            i.id === target.id
-              ? {
-                  ...i,
-                  active_image: nextActive,
-                  image_url:
-                    nextActive === 'neat'
-                      ? (i.neat_image_url ?? i.image_url)
-                      : (i.original_image_url ?? i.image_url),
-                }
-              : i
-          )
+        await runOptimistic(
+          items,
+          setItems,
+          (prev) =>
+            prev.map((i) =>
+              i.id === target.id
+                ? {
+                    ...i,
+                    active_image: nextActive,
+                    image_url:
+                      nextActive === 'neat'
+                        ? (i.neat_image_url ?? i.image_url)
+                        : (i.original_image_url ?? i.image_url),
+                  }
+                : i
+            ),
+          async () => {
+            const { item } = await updateItem(target.id, { active_image: nextActive });
+            return (prev) => prev.map((i) => (i.id === item.id ? item : i));
+          },
+          (err) =>
+            showToast({
+              message: (err as Error).message || 'Could not switch image.',
+              variant: 'error',
+            })
         );
-        try {
-          const { item } = await updateItem(target.id, { active_image: nextActive });
-          setItems((prev) => prev.map((i) => (i.id === item.id ? item : i)));
-        } catch (err) {
-          setItems(prevItems);
-          showToast({
-            message: (err as Error).message || 'Could not switch image.',
-            variant: 'error',
-          });
-        }
         return;
       }
 
@@ -291,94 +318,86 @@ const WardrobeShell: React.FC<{
     const target = pendingDelete;
     if (!target) return;
     setPendingDelete(null);
-
-    const prevItems = items;
-    // Optimistic removal for instant feel
-    setItems((prev) => prev.filter((i) => i.id !== target.id));
     setBusyItemId(target.id);
 
-    try {
-      if (!target.id.startsWith('local-')) {
-        await deleteItem(target.id);
-      }
-      await removeFromCache(target.id);
-      showToast({ message: `Deleted "${target.name}".`, variant: 'success' });
-    } catch (err) {
-      setItems(prevItems);
-      showToast({
-        message: (err as Error).message || 'Could not delete item.',
-        variant: 'error',
-      });
-    } finally {
-      setBusyItemId(null);
-    }
+    await runOptimistic(
+      items,
+      setItems,
+      (prev) => prev.filter((i) => i.id !== target.id),
+      async () => {
+        if (!target.id.startsWith('local-')) {
+          await deleteItem(target.id);
+        }
+        await removeFromCache(target.id);
+        showToast({ message: `Deleted "${target.name}".`, variant: 'success' });
+        return (prev) => prev; // optimistic removal already reflects the final state
+      },
+      (err) =>
+        showToast({
+          message: (err as Error).message || 'Could not delete item.',
+          variant: 'error',
+        }),
+      () => setBusyItemId(null)
+    );
   }, [pendingDelete, items, showToast]);
 
   const handleMarkOwned = useCallback(
     async (target: WardrobeItem) => {
-      const prevItems = items;
-      // Optimistic status toggle
-      setItems((prev) =>
-        prev.map((i) => (i.id === target.id ? { ...i, status: 'owned' } : i))
-      );
       setBusyItemId(target.id);
-
-      try {
-        const { item } = await updateItem(target.id, { status: 'owned' });
-        setItems((prev) => prev.map((i) => (i.id === target.id ? item : i)));
-        showToast({
-          message: `Moved "${item.name}" to Owned.`,
-          variant: 'success',
-        });
-      } catch (err) {
-        setItems(prevItems);
-        showToast({
-          message: (err as Error).message || 'Could not update item.',
-          variant: 'error',
-        });
-      } finally {
-        setBusyItemId(null);
-      }
+      await runOptimistic(
+        items,
+        setItems,
+        (prev) => prev.map((i) => (i.id === target.id ? { ...i, status: 'owned' } : i)),
+        async () => {
+          const { item } = await updateItem(target.id, { status: 'owned' });
+          showToast({ message: `Moved "${item.name}" to Owned.`, variant: 'success' });
+          return (prev) => prev.map((i) => (i.id === target.id ? item : i));
+        },
+        (err) =>
+          showToast({
+            message: (err as Error).message || 'Could not update item.',
+            variant: 'error',
+          }),
+        () => setBusyItemId(null)
+      );
     },
     [items, showToast]
   );
 
   const handleLogWear = useCallback(
     async (target: WardrobeItem) => {
-      const prevItems = items;
       const nextCount = (target.times_worn ?? 0) + 1;
       const nextLastWorn = new Date().toISOString();
-      setItems((prev) =>
-        prev.map((i) =>
-          i.id === target.id ? { ...i, times_worn: nextCount, last_worn_at: nextLastWorn } : i
-        )
-      );
       setBusyItemId(target.id);
 
-      try {
-        const { item } = await updateItem(target.id, {
-          times_worn: nextCount,
-          last_worn_at: nextLastWorn,
-        });
-        setItems((prev) => prev.map((i) => (i.id === target.id ? item : i)));
-        const cpw =
-          item.price && item.price > 0 && nextCount > 0
-            ? ` · ₹${Math.round(item.price / nextCount)}/wear`
-            : '';
-        showToast({
-          message: `Logged wear #${nextCount} for "${item.name}"${cpw}.`,
-          variant: 'success',
-          durationMs: 2200,
-        });
-      } catch (err) {
-        setItems(prevItems);
-        showToast({
-          message: (err as Error).message || 'Could not log wear.',
-          variant: 'error',
-        });
-      } finally {
-        setBusyItemId(null);
-      }
+      await runOptimistic(
+        items,
+        setItems,
+        (prev) =>
+          prev.map((i) =>
+            i.id === target.id ? { ...i, times_worn: nextCount, last_worn_at: nextLastWorn } : i
+          ),
+        async () => {
+          const { item } = await updateItem(target.id, { logWear: true });
+          const loggedCount = item.times_worn ?? nextCount;
+          const cpw =
+            item.price && item.price > 0 && loggedCount > 0
+              ? ` · ₹${Math.round(item.price / loggedCount)}/wear`
+              : '';
+          showToast({
+            message: `Logged wear #${loggedCount} for "${item.name}"${cpw}.`,
+            variant: 'success',
+            durationMs: 2200,
+          });
+          return (prev) => prev.map((i) => (i.id === target.id ? item : i));
+        },
+        (err) =>
+          showToast({
+            message: (err as Error).message || 'Could not log wear.',
+            variant: 'error',
+          }),
+        () => setBusyItemId(null)
+      );
     },
     [items, showToast]
   );
@@ -435,36 +454,41 @@ const WardrobeShell: React.FC<{
 
   const handleUpdateSavedOutfit = useCallback(
     async (id: string, patch: Partial<Pick<SavedOutfit, 'name' | 'favorite'>>) => {
-      const prevOutfits = savedOutfits;
-      setSavedOutfits((prev) => prev.map((o) => (o.id === id ? { ...o, ...patch } : o)));
-      try {
-        const { outfit } = await updateSavedOutfit(id, patch);
-        setSavedOutfits((prev) => prev.map((o) => (o.id === id ? outfit : o)));
-      } catch (err) {
-        setSavedOutfits(prevOutfits);
-        showToast({
-          message: (err as Error).message || 'Could not update saved outfit.',
-          variant: 'error',
-        });
-      }
+      await runOptimistic(
+        savedOutfits,
+        setSavedOutfits,
+        (prev) => prev.map((o) => (o.id === id ? { ...o, ...patch } : o)),
+        async () => {
+          const { outfit } = await updateSavedOutfit(id, patch);
+          return (prev) => prev.map((o) => (o.id === id ? outfit : o));
+        },
+        (err) =>
+          showToast({
+            message: (err as Error).message || 'Could not update saved outfit.',
+            variant: 'error',
+          })
+      );
     },
     [savedOutfits, showToast]
   );
 
   const handleDeleteSavedOutfit = useCallback(
     async (id: string) => {
-      const prevOutfits = savedOutfits;
-      setSavedOutfits((prev) => prev.filter((o) => o.id !== id));
-      try {
-        await deleteSavedOutfit(id);
-        showToast({ message: 'Deleted saved outfit.', variant: 'success' });
-      } catch (err) {
-        setSavedOutfits(prevOutfits);
-        showToast({
-          message: (err as Error).message || 'Could not delete saved outfit.',
-          variant: 'error',
-        });
-      }
+      await runOptimistic(
+        savedOutfits,
+        setSavedOutfits,
+        (prev) => prev.filter((o) => o.id !== id),
+        async () => {
+          await deleteSavedOutfit(id);
+          showToast({ message: 'Deleted saved outfit.', variant: 'success' });
+          return (prev) => prev; // optimistic removal already reflects the final state
+        },
+        (err) =>
+          showToast({
+            message: (err as Error).message || 'Could not delete saved outfit.',
+            variant: 'error',
+          })
+      );
     },
     [savedOutfits, showToast]
   );
@@ -504,40 +528,54 @@ const WardrobeShell: React.FC<{
         );
       }
 
-      try {
-        const itemUpdates = uniqueIds.map((id) => {
-          const target = prevItems.find((i) => i.id === id);
-          const nextCount = (target?.times_worn ?? 0) + 1;
-          return updateItem(id, { times_worn: nextCount, last_worn_at: nowIso });
-        });
-        const outfitUpdate = payload.savedOutfitId
-          ? updateSavedOutfit(payload.savedOutfitId, { logWear: true })
-          : Promise.resolve(null);
+      const outfitId = payload.savedOutfitId;
+      const [itemSettled, outfitSettled] = await Promise.all([
+        Promise.allSettled(uniqueIds.map((id) => updateItem(id, { logWear: true }))),
+        outfitId
+          ? updateSavedOutfit(outfitId, { logWear: true }).then(
+              (value) => ({ status: 'fulfilled' as const, value }),
+              (reason) => ({ status: 'rejected' as const, reason })
+            )
+          : Promise.resolve(null),
+      ]);
 
-        const [itemResults, outfitResult] = await Promise.all([
-          Promise.all(itemUpdates),
-          outfitUpdate,
-        ]);
+      // Apply confirmed server state per item; roll back only the ones that actually
+      // failed, instead of discarding every optimistic update on a single failure.
+      const settledById = new Map(uniqueIds.map((id, idx) => [id, itemSettled[idx]]));
+      setItems((prev) =>
+        prev.map((i) => {
+          const settled = settledById.get(i.id);
+          if (!settled) return i;
+          if (settled.status === 'fulfilled') return settled.value.item;
+          return prevItems.find((p) => p.id === i.id) ?? i;
+        })
+      );
 
-        const updatedMap = new Map(itemResults.map((r) => [r.item.id, r.item]));
-        setItems((prev) => prev.map((i) => updatedMap.get(i.id) ?? i));
-        if (outfitResult?.outfit) {
-          setSavedOutfits((prev) =>
-            prev.map((o) => (o.id === outfitResult.outfit.id ? outfitResult.outfit : o))
-          );
-        }
+      if (outfitSettled?.status === 'fulfilled') {
+        setSavedOutfits((prev) =>
+          prev.map((o) => (o.id === outfitSettled.value.outfit.id ? outfitSettled.value.outfit : o))
+        );
+      } else if (outfitSettled?.status === 'rejected' && outfitId) {
+        setSavedOutfits((prev) =>
+          prev.map((o) => (o.id === outfitId ? prevOutfits.find((p) => p.id === o.id) ?? o : o))
+        );
+      }
 
+      const failedCount = itemSettled.filter((r) => r.status === 'rejected').length;
+      const outfitFailed = outfitSettled?.status === 'rejected';
+      if (failedCount === 0 && !outfitFailed) {
         showToast({
           message: `Logged outfit wear across ${uniqueIds.length} item${uniqueIds.length === 1 ? '' : 's'}.`,
           variant: 'success',
           durationMs: 2200,
         });
-      } catch (err) {
-        setItems(prevItems);
-        setSavedOutfits(prevOutfits);
+      } else {
+        const succeededCount = uniqueIds.length - failedCount;
         showToast({
-          message: (err as Error).message || 'Could not log outfit wear.',
-          variant: 'error',
+          message: `Logged wear for ${succeededCount}/${uniqueIds.length} item${uniqueIds.length === 1 ? '' : 's'}${
+            outfitFailed ? '; saved outfit update failed' : ''
+          }.`,
+          variant: failedCount === uniqueIds.length && outfitFailed ? 'error' : 'info',
         });
       }
     },

@@ -42,8 +42,10 @@ export const WARM_BOOST_COLORS = new Set([
   'maroon',
 ]);
 export const COOL_BOOST_COLORS = new Set([
+  'navy',
   'charcoal',
   'light_blue',
+  'maroon',
   'white',
   'grey',
 ]);
@@ -351,7 +353,11 @@ export function evaluateSeasonFabric(
   activeSeason?: string | null
 ): RuleResult {
   const cfg = PAIRING_CONFIG.season;
-  const normalizedFabrics = items.map((i) => normalizeToken(i.fabric));
+  // Footwear material (e.g. leather/suede shoes) isn't a layering-weight signal like a
+  // linen top or a wool coat — exclude it from the light/heavy fabric mismatch check.
+  const normalizedFabrics = items
+    .filter((i) => i.category !== 'footwear')
+    .map((i) => normalizeToken(i.fabric));
   const hasLight = normalizedFabrics.some((f) => LIGHT_FABRICS.has(f));
   const hasHeavy = normalizedFabrics.some((f) => HEAVY_FABRICS.has(f));
 
@@ -541,8 +547,10 @@ export function evaluatePersonalizationRotation(
     }
   }
 
-  // Rolling color affinity nudge (subtle, capped so it never causes echo chambers)
-  const hasAffinityHit = itemColors.some((c) => (colorAffinity[c] ?? 0) >= 2 && (colorAffinity[c] ?? 0) <= 5);
+  // Rolling color affinity nudge (subtle, capped so it never causes echo chambers).
+  // Range stops at 3 so it never overlaps with the Buy tab's `>= 4` echo-chamber warning
+  // in fitRules.ts — the two modules must not send contradictory signals on the same hit count.
+  const hasAffinityHit = itemColors.some((c) => (colorAffinity[c] ?? 0) >= 2 && (colorAffinity[c] ?? 0) <= 3);
   if (hasAffinityHit) {
     score += 0.04;
   }

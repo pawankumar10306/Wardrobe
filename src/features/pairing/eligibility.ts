@@ -19,7 +19,7 @@ export interface EligibilityOptions {
 export interface OutfitCandidateBase {
   top: WardrobeItem;
   bottom: WardrobeItem;
-  layer?: WardrobeItem;
+  eligibleLayers: WardrobeItem[];
   eligibleFootwear: WardrobeItem[];
 }
 
@@ -87,12 +87,11 @@ export function buildCandidateBases(
 
   for (const top of tops) {
     for (const bottom of bottoms) {
-      // Pick the first compatible non-identical layer as optional overlay (never required)
-      const layer = layers.find((l) => l.id !== top.id && l.id !== bottom.id);
+      const eligibleLayers = layers.filter((l) => l.id !== top.id && l.id !== bottom.id);
       candidates.push({
         top,
         bottom,
-        layer,
+        eligibleLayers,
         eligibleFootwear: footwears,
       });
     }

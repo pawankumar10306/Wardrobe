@@ -68,6 +68,8 @@ export function getUndertoneBoostInfo(scores: UndertoneScores): UndertoneBoostIn
   };
 }
 
+// Mirrored by `api/_undertone.ts` (same `api -> src` bundling constraint as
+// `_normalize.ts`/`lib/colors.ts`) — keep both copies in sync.
 export function applyCheckInVote(
   currentScores: UndertoneScores,
   currentAffinity: Record<string, number>,

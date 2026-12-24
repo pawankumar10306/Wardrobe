@@ -189,12 +189,14 @@ export function evaluateCandidateUnlock(
     // layer: counts combinations enhanced with this outer layer
     for (const top of tops) {
       for (const bottom of bottoms) {
-        const shoe = shoes[0];
-        const res = evaluateOutfit({ top, bottom, layer: synthetic, footwear: shoe, undertoneScores });
-        if (res.normalizedScore >= minScore) {
-          newOutfitsUnlocked += 1;
-          scoreSum += res.score;
-          opposingIds.add(top.id);
+        const shoeList = shoes.length > 0 ? shoes : [undefined];
+        for (const shoe of shoeList) {
+          const res = evaluateOutfit({ top, bottom, layer: synthetic, footwear: shoe, undertoneScores });
+          if (res.normalizedScore >= minScore) {
+            newOutfitsUnlocked += 1;
+            scoreSum += res.score;
+            opposingIds.add(top.id);
+          }
         }
       }
     }

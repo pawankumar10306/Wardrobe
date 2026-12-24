@@ -1,4 +1,4 @@
-import { normalizeColor } from '../pairing/colorMatrix';
+import { normalizeColor } from '../../lib/colors';
 import { getUndertoneBoostInfo } from '../undertone/rollingScore';
 import type { CapsuleSlotId, GapReportItem, UndertoneScores, WardrobeItem } from '../../lib/types';
 

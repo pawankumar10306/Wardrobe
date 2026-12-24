@@ -82,6 +82,7 @@ export const OutfitSuggester: React.FC<OutfitSuggesterProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState('');
   const [busySavedId, setBusySavedId] = useState<string | null>(null);
+  const [activeFootwearIds, setActiveFootwearIds] = useState<Record<string, string | undefined>>({});
 
   const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
 
@@ -238,7 +239,11 @@ export const OutfitSuggester: React.FC<OutfitSuggesterProps> = ({
                 <OutfitBoard
                   key={s.id}
                   suggestion={s}
-                  isSaved={isComboSaved(s.top.id, s.bottom.id, s.footwear?.id)}
+                  isSaved={isComboSaved(
+                    s.top.id,
+                    s.bottom.id,
+                    activeFootwearIds[s.id] ?? s.footwear?.id
+                  )}
                   onSaveOutfit={(parts) =>
                     onSaveOutfit({
                       ...parts,
@@ -246,6 +251,11 @@ export const OutfitSuggester: React.FC<OutfitSuggesterProps> = ({
                     })
                   }
                   onLogOutfitWear={(parts) => onLogOutfitWear(parts)}
+                  onActiveFootwearChange={(footwearId) =>
+                    setActiveFootwearIds((prev) =>
+                      prev[s.id] === footwearId ? prev : { ...prev, [s.id]: footwearId }
+                    )
+                  }
                 />
               ))}
             </div>

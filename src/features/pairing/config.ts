@@ -88,6 +88,16 @@ export const PAIRING_CONFIG = {
     freshnessBonusMax: 0.17,
   },
 
+  /** Best-layer selection weights/cutoffs used by `pickCompatibleLayer` in ranker.ts. */
+  layerPick: {
+    formalityWeight: 0.4,
+    seasonWeight: 0.35,
+    patternWeight: 0.25,
+    minFormality: 0.7,
+    minSeason: 0.75,
+    minPattern: 0.7,
+  },
+
   /** Feed diversity constraints for Stage 3 ranking. */
   diversity: {
     maxSameTopInRow: 1,

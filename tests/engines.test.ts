@@ -9,14 +9,18 @@ import { extractSharedProductUrl } from '../src/features/ingestion/ShareHandler'
 import { detectCapsuleGaps } from '../src/features/advisor/gapDetector';
 import {
   classifyGarmentColor,
+  COOL_BOOST_COLORS,
   evaluateCandidateUnlock,
   evaluateCapsuleCoverage,
   evaluateColorHarmony,
   evaluatePatternBalance,
+  evaluatePersonalizationRotation,
+  evaluateSeasonFabric,
   generateOutfitSuggestions,
   PAIRING_CONFIG,
   WARM_BOOST_COLORS,
 } from '../src/features/pairing/colorMatrix';
+import { readBootstrapCache } from '../src/lib/supabase';
 import { applyCheckInVote, getUndertoneBoostInfo } from '../src/features/undertone/rollingScore';
 import type { UserProfile, WardrobeItem } from '../src/lib/types';
 
@@ -262,6 +266,37 @@ describe('colorMatrix pairing engine', () => {
     expect(pairs[0].shoeOptions![0].score).toBeGreaterThan(pairs[0].shoeOptions![1].score);
   });
 
+  it('does not force layers onto every outfit and skips layers in summer', () => {
+    const items: WardrobeItem[] = [
+      makeItem({ id: 't1', name: 'White Tee', category: 'top', color: 'white', season: ['summer'], fabric: 'linen' }),
+      makeItem({ id: 'b1', name: 'Beige Chinos', category: 'bottom', sub_category: 'chinos', color: 'beige', season: ['all_season'] }),
+      makeItem({ id: 'l1', name: 'Heavy Wool Jacket', category: 'layer', sub_category: 'jacket', color: 'charcoal', fabric: 'wool', season: ['winter'] }),
+      makeItem({ id: 's1', name: 'White Sneakers', category: 'footwear', sub_category: 'sneakers', color: 'white' }),
+    ];
+
+    const summerPairs = generateOutfitSuggestions(items, baseProfile.undertone_scores, 'all', 10, {
+      activeSeason: 'summer',
+    });
+    expect(summerPairs.length).toBe(1);
+    expect(summerPairs[0].layer).toBeUndefined();
+  });
+
+  it('includes multiple viable shoes across diversified outfit suggestions', () => {
+    const items: WardrobeItem[] = [
+      makeItem({ id: 't1', name: 'White Shirt', category: 'top', color: 'white', occasion: ['casual', 'smart_casual'] }),
+      makeItem({ id: 't2', name: 'Navy Shirt', category: 'top', color: 'navy', occasion: ['casual', 'smart_casual'] }),
+      makeItem({ id: 'b1', name: 'Beige Chinos', category: 'bottom', sub_category: 'chinos', color: 'beige', occasion: ['casual', 'smart_casual'] }),
+      makeItem({ id: 'b2', name: 'Charcoal Chinos', category: 'bottom', sub_category: 'chinos', color: 'charcoal', occasion: ['casual', 'smart_casual'] }),
+      makeItem({ id: 's1', name: 'White Sneakers', category: 'footwear', sub_category: 'sneakers', color: 'white', occasion: ['casual', 'smart_casual'] }),
+      makeItem({ id: 's2', name: 'Brown Loafers', category: 'footwear', sub_category: 'loafers', color: 'brown', occasion: ['casual', 'smart_casual'] }),
+    ];
+
+    const pairs = generateOutfitSuggestions(items, baseProfile.undertone_scores, 'all', 8);
+    const uniqueShoes = new Set(pairs.map((p) => p.footwear?.id));
+    expect(uniqueShoes.has('s1')).toBe(true);
+    expect(uniqueShoes.has('s2')).toBe(true);
+  });
+
   it('degrades gracefully on empty or single-item wardrobes', () => {
     expect(generateOutfitSuggestions([], baseProfile.undertone_scores)).toEqual([]);
     expect(
@@ -297,6 +332,40 @@ describe('colorMatrix pairing engine', () => {
     expect(WARM_BOOST_COLORS.has('rust')).toBe(true);
     expect(WARM_BOOST_COLORS.has('mustard')).toBe(true);
     expect(WARM_BOOST_COLORS.has('maroon')).toBe(true);
+    expect(COOL_BOOST_COLORS.has('navy')).toBe(true);
+    expect(COOL_BOOST_COLORS.has('maroon')).toBe(true);
+  });
+
+  it('does not treat leather/suede footwear as a heavy-fabric layering mismatch (F-5)', () => {
+    const res = evaluateSeasonFabric([
+      makeItem({ id: 't1', category: 'top', fabric: 'linen', season: ['summer'] }),
+      makeItem({ id: 's1', category: 'footwear', sub_category: 'loafers', fabric: 'leather', season: ['all_season'] }),
+    ]);
+    expect(res.tags).not.toContain('fabric-weight-mismatch');
+    expect(res.score).toBe(1);
+  });
+
+  it('attaches the occasion-matching compatible layer in winter when multiple layers exist (F-6)', () => {
+    const items: WardrobeItem[] = [
+      makeItem({ id: 't1', name: 'White Shirt', category: 'top', color: 'white', occasion: ['formal'], season: ['all_season'] }),
+      makeItem({ id: 'b1', name: 'Charcoal Trousers', category: 'bottom', sub_category: 'formal_trousers', color: 'charcoal', occasion: ['formal'], season: ['all_season'] }),
+      makeItem({ id: 'l-sport', name: 'Sporty Windbreaker', category: 'layer', sub_category: 'jacket', color: 'grey', occasion: ['sporty'], season: ['winter'] }),
+      makeItem({ id: 'l-formal', name: 'Navy Blazer', category: 'layer', sub_category: 'blazer', color: 'navy', occasion: ['formal'], season: ['winter'] }),
+      makeItem({ id: 's1', name: 'Black Oxfords', category: 'footwear', sub_category: 'formal', color: 'black', occasion: ['formal'], season: ['all_season'] }),
+    ];
+
+    const pairs = generateOutfitSuggestions(items, baseProfile.undertone_scores, 'formal', 5, {
+      activeSeason: 'winter',
+    });
+    expect(pairs.length).toBeGreaterThanOrEqual(1);
+    expect(pairs[0].layer?.id).toBe('l-formal');
+  });
+
+  it('stops color_affinity nudge at 3 hits so it does not conflict with Buy echo-chamber warning (F-10)', () => {
+    const items = [makeItem({ id: 't1', color: 'white' })];
+    const at3 = evaluatePersonalizationRotation(items, baseProfile.undertone_scores, { white: 3 });
+    const at4 = evaluatePersonalizationRotation(items, baseProfile.undertone_scores, { white: 4 });
+    expect(at3.score).toBeGreaterThan(at4.score);
   });
 });
 
@@ -324,6 +393,66 @@ describe('capsuleAnalysis 3-3-3 module', () => {
     expect(unlock.newOutfitsUnlocked).toBe(2);
     expect(unlock.costPerNewOutfit).toBe(500);
     expect(unlock.withinMonthlyBudget).toBe(true);
+  });
+
+  it('evaluates candidate layer against ALL owned shoes, not only shoes[0] (F-12)', () => {
+    const owned: WardrobeItem[] = [
+      makeItem({ id: 't1', category: 'top', color: 'white', occasion: ['formal'] }),
+      makeItem({ id: 'b1', category: 'bottom', sub_category: 'formal_trousers', color: 'charcoal', occasion: ['formal'] }),
+      makeItem({ id: 's0', category: 'footwear', sub_category: 'sneakers', color: 'yellow', hex_color: '#F5D000', occasion: ['sporty'] }),
+      makeItem({ id: 's1', category: 'footwear', sub_category: 'formal', color: 'black', occasion: ['formal'] }),
+    ];
+
+    const unlock = evaluateCandidateUnlock(
+      { category: 'layer', sub_category: 'blazer', color: 'navy', occasion: ['formal'], price: 1500 },
+      owned,
+      baseProfile.undertone_scores,
+      1700,
+      0.85
+    );
+    // shoes[0] is sporty yellow (fails 0.85 threshold), shoes[1] is formal black (passes)
+    expect(unlock.newOutfitsUnlocked).toBe(1);
+    expect(unlock.costPerNewOutfit).toBe(1500);
+  });
+});
+
+describe('bootstrap cache resilience (F-15, F-16)', () => {
+  it('defaults missing savedOutfits/recentCheckIns and strips stale signed URLs', () => {
+    const store = new Map<string, string>();
+    const prevStorage = (globalThis as { localStorage?: Storage }).localStorage;
+    (globalThis as { localStorage: Storage }).localStorage = {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => void store.set(k, v),
+      removeItem: (k: string) => void store.delete(k),
+      clear: () => void store.clear(),
+      key: (i: number) => Array.from(store.keys())[i] ?? null,
+      get length() {
+        return store.size;
+      },
+    };
+
+    try {
+      store.set(
+        'wardrobe_bootstrap_cache_v1',
+        JSON.stringify({
+          profile: baseProfile,
+          items: [makeItem({ id: 'i1', image_url: 'https://example.com/signed.webp' })],
+          cachedAt: Date.now() - 2 * 60 * 60 * 1000, // 2h ago (expired)
+        })
+      );
+
+      const cached = readBootstrapCache();
+      expect(cached).not.toBeNull();
+      expect(cached?.savedOutfits).toEqual([]);
+      expect(cached?.recentCheckIns).toEqual([]);
+      expect(cached?.items[0].image_url).toBeNull();
+    } finally {
+      if (prevStorage) {
+        (globalThis as { localStorage: Storage }).localStorage = prevStorage;
+      } else {
+        delete (globalThis as { localStorage?: Storage }).localStorage;
+      }
+    }
   });
 });
 

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Sparkles,
   Shirt,
@@ -26,6 +26,7 @@ interface OutfitBoardProps {
     layer?: WardrobeItem;
     footwear?: WardrobeItem;
   }) => Promise<void> | void;
+  onActiveFootwearChange?: (footwearId: string | undefined) => void;
 }
 
 const SlotTile: React.FC<{ item?: WardrobeItem; label: string }> = ({ item, label }) => {
@@ -84,7 +85,7 @@ const DISPLAY_TAGS = new Set([
 ]);
 
 export const OutfitBoard: React.FC<OutfitBoardProps> = React.memo(
-  ({ suggestion, isSaved = false, onSaveOutfit, onLogOutfitWear }) => {
+  ({ suggestion, isSaved = false, onSaveOutfit, onLogOutfitWear, onActiveFootwearChange }) => {
     const [shoeIndex, setShoeIndex] = useState(0);
     const [showBreakdown, setShowBreakdown] = useState(false);
     const [saving, setSaving] = useState(false);
@@ -103,6 +104,13 @@ export const OutfitBoard: React.FC<OutfitBoardProps> = React.memo(
       activeOption?.footwear ??
       (fallbackShoes.length > 0 ? fallbackShoes[shoeIndex % fallbackShoes.length] : undefined);
     const canSwapShoes = totalShoeChoices > 1;
+
+    // Let the parent know which shoe is actually active so save/wear-state checks
+    // (e.g. the bookmark highlight) compare against the swapped shoe, not the default.
+    useEffect(() => {
+      onActiveFootwearChange?.(activeShoe?.id);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [activeShoe?.id]);
 
     // Keep score, breakdown, tags, and reasons strictly in sync with the active swapped shoe
     const displayScore = activeOption?.score ?? suggestion.score;

@@ -12,6 +12,13 @@ import type {
 
 export const ACCESS_KEY_STORAGE = 'wardrobe_access_key';
 const BOOTSTRAP_CACHE_STORAGE = 'wardrobe_bootstrap_cache_v1';
+// Mirrors `SIGNED_URL_TTL_SECONDS` in api/_supabase.ts (kept as a separate constant —
+// see the `api -> src` bundling constraint noted next to `_normalize.ts`/`_undertone.ts`).
+const SIGNED_URL_TTL_MS = 60 * 60 * 1000;
+
+interface CachedBootstrapEnvelope extends WardrobeBootstrap {
+  cachedAt?: number;
+}
 
 let unauthorizedHandler: (() => void) | null = null;
 
@@ -48,9 +55,31 @@ export function readBootstrapCache(): WardrobeBootstrap | null {
   try {
     const raw = localStorage.getItem(BOOTSTRAP_CACHE_STORAGE);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as WardrobeBootstrap;
+    const parsed = JSON.parse(raw) as CachedBootstrapEnvelope;
     if (!parsed || !parsed.profile || !Array.isArray(parsed.items)) return null;
-    return parsed;
+
+    // Signed image URLs expire after `SIGNED_URL_TTL_MS`. A fresh bootstrap fetch
+    // normally replaces this cache within seconds, but if that fetch is slow or the
+    // device is offline, strip expired URLs so items fall back to their placeholder
+    // icon instead of rendering a broken (403/404) image.
+    const isStale = !parsed.cachedAt || Date.now() - parsed.cachedAt > SIGNED_URL_TTL_MS;
+    const items = isStale
+      ? parsed.items.map((item) => ({
+          ...item,
+          image_url: null,
+          original_image_url: null,
+          neat_image_url: null,
+        }))
+      : parsed.items;
+
+    // Older cached payloads predate `savedOutfits`/`recentCheckIns` — default them so
+    // consumers doing `.map`/`.length` on them don't crash on a cold start.
+    return {
+      ...parsed,
+      items,
+      savedOutfits: parsed.savedOutfits ?? [],
+      recentCheckIns: parsed.recentCheckIns ?? [],
+    };
   } catch {
     return null;
   }
@@ -58,7 +87,8 @@ export function readBootstrapCache(): WardrobeBootstrap | null {
 
 export function writeBootstrapCache(data: WardrobeBootstrap): void {
   try {
-    const compact: WardrobeBootstrap = {
+    const compact: CachedBootstrapEnvelope = {
+      cachedAt: Date.now(),
       profile: data.profile,
       recentCheckIns: (data.recentCheckIns ?? []).slice(0, 10),
       savedOutfits: data.savedOutfits ?? [],
@@ -182,6 +212,7 @@ export function updateItem(
   patch: Partial<Omit<WardrobeItem, 'id' | 'created_at'>> & {
     imageBase64?: string;
     mimeType?: string;
+    logWear?: boolean;
   }
 ): Promise<{ item: WardrobeItem }> {
   return apiFetch<{ item: WardrobeItem }>('/api/wardrobe', {

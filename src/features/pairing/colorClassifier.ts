@@ -83,7 +83,7 @@ export function resolveColorHex(colorTokenRaw?: string | null, hexFallback?: str
  * Classifies a color strictly in this order to guard against noisy HSL hue
  * readings on dark, pale, or muted garments:
  *   1. Achromatic Neutral: S <= 15%
- *   2. Chromatic Neutral:  S <= 40% AND (L <= 30% OR L >= 70%)
+ *   2. Chromatic Neutral:  S <= 40% AND (L <= 32% OR L >= 70%)
  *   3. Chromatic Color:    everything else
  */
 export function classifyColorHsl(hsl: HSL, tokenRaw?: string | null, hex?: string): ColorClassification {

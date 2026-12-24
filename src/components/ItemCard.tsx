@@ -200,17 +200,6 @@ export const ItemCard: React.FC<ItemCardProps> = React.memo(({
               ₹{item.price}
             </span>
           ) : null}
-
-        {neatBusy && (
-          <span className="absolute bottom-2 left-2 z-10 inline-flex items-center gap-1 rounded-full border border-cognac/20 bg-cream/95 px-2 py-0.5 text-[9px] font-semibold text-cognac shadow-sm">
-            <Loader2 className="h-2.5 w-2.5 animate-spin" /> Ironing…
-          </span>
-        )}
-        {!neatBusy && showingNeat && (
-          <span className="absolute bottom-2 left-2 z-10 rounded-full border border-cognac/20 bg-cream/90 px-2 py-0.5 text-[9px] font-semibold text-cognac backdrop-blur-sm">
-            Neat
-          </span>
-        )}
         </div>
 
         <div className="flex flex-wrap gap-1">
@@ -265,7 +254,7 @@ export const ItemCard: React.FC<ItemCardProps> = React.memo(({
           </div>
         )}
 
-        {onMarkOwned && item.status === 'wishlist' && (
+        {onMarkOwned && item.status === 'wishlist' && !item.pending_sync && (
           <div className="mt-auto flex items-center justify-end pt-1">
             <button
               type="button"
