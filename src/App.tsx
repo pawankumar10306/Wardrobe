@@ -264,13 +264,8 @@ const WardrobeShell: React.FC<{
           variant: 'success',
         });
       }
-
-      // Post-save background neat/ironed garment enhancement (non-blocking)
-      if (!queued && !item.id.startsWith('local-') && (item.storage_path || item.image_url)) {
-        void runBackgroundNeatEnhance(item, false);
-      }
     },
-    [showToast, runBackgroundNeatEnhance]
+    [showToast]
   );
 
   const handleUpdated = useCallback(
