@@ -2,6 +2,7 @@ import type {
   CheckInAnalysisResult,
   CheckInLog,
   ItemStatus,
+  SavedOutfit,
   ScrapedProduct,
   TaggedItemDraft,
   UserProfile,
@@ -60,6 +61,7 @@ export function writeBootstrapCache(data: WardrobeBootstrap): void {
     const compact: WardrobeBootstrap = {
       profile: data.profile,
       recentCheckIns: (data.recentCheckIns ?? []).slice(0, 10),
+      savedOutfits: data.savedOutfits ?? [],
       items: data.items.map((item) => ({
         ...item,
         image_url: item.image_url?.startsWith('data:') ? null : item.image_url ?? null,
@@ -271,5 +273,43 @@ export function submitCheckIn(
       method: 'POST',
       body: JSON.stringify(result),
     }
+  );
+}
+
+export interface CreateSavedOutfitPayload {
+  name?: string | null;
+  top_id?: string | null;
+  bottom_id?: string | null;
+  layer_id?: string | null;
+  footwear_id?: string | null;
+  occasion?: string | null;
+  favorite?: boolean;
+}
+
+export function createSavedOutfit(
+  payload: CreateSavedOutfitPayload
+): Promise<{ outfit: SavedOutfit }> {
+  return apiFetch<{ outfit: SavedOutfit }>('/api/wardrobe?resource=outfits', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateSavedOutfit(
+  id: string,
+  patch: Partial<Pick<SavedOutfit, 'name' | 'favorite' | 'occasion' | 'times_worn' | 'last_worn_at'>> & {
+    logWear?: boolean;
+  }
+): Promise<{ outfit: SavedOutfit }> {
+  return apiFetch<{ outfit: SavedOutfit }>('/api/wardrobe?resource=outfits', {
+    method: 'PATCH',
+    body: JSON.stringify({ id, ...patch }),
+  });
+}
+
+export function deleteSavedOutfit(id: string): Promise<{ deleted: boolean; id: string }> {
+  return apiFetch<{ deleted: boolean; id: string }>(
+    `/api/wardrobe?resource=outfits&id=${encodeURIComponent(id)}`,
+    { method: 'DELETE' }
   );
 }

@@ -174,20 +174,68 @@ export interface GapReportItem {
   rationale: string;
 }
 
+export interface OutfitScoreBreakdown {
+  occasionFormality: number; // 0.0-1.0
+  seasonFabric: number; // 0.0-1.0
+  colorHarmony: number; // 0.0-1.0
+  patternBalance: number; // 0.0-1.0
+  classicStructure: number; // 0.0-1.0
+  personalizationRotation: number; // 0.0-1.0
+}
+
+export interface OutfitShoeOption {
+  footwear: WardrobeItem;
+  score: number;
+  normalizedScore: number;
+  baseScore: number;
+  undertoneBoostPct: number;
+  breakdown: OutfitScoreBreakdown;
+  tags: string[];
+  reasons: string[];
+}
+
 export interface OutfitSuggestion {
   id: string;
   top: WardrobeItem;
   bottom: WardrobeItem;
   layer?: WardrobeItem;
   footwear?: WardrobeItem;
-  score: number;
+  alternateFootwear?: WardrobeItem[];
+  shoeOptions?: OutfitShoeOption[];
+  score: number; // 0-100 rounded
+  normalizedScore?: number; // 0.0-1.0
   baseScore: number;
   undertoneBoostPct: number;
+  breakdown?: OutfitScoreBreakdown;
+  tags?: string[];
   reasons: string[];
+}
+
+export interface CapsuleCoverageReport {
+  ownedTops: number;
+  ownedBottoms: number;
+  ownedShoes: number;
+  qualifyingTops: number;
+  qualifyingBottoms: number;
+  qualifyingShoes: number;
+  viableOutfits: number;
+  targetOutfits: number; // 3 x 3 x 3 = 27
+  completionPct: number;
+  isCapsuleComplete: boolean;
+}
+
+export interface CandidateUnlockReport {
+  newOutfitsUnlocked: number;
+  averageOutfitScore: number;
+  costPerNewOutfit: number | null;
+  withinMonthlyBudget: boolean;
+  clearsMinThreshold: boolean;
+  opposingSlotMatches: number;
 }
 
 export interface WardrobeBootstrap {
   profile: UserProfile;
   items: WardrobeItem[];
   recentCheckIns: CheckInLog[];
+  savedOutfits?: SavedOutfit[];
 }

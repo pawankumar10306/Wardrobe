@@ -22,7 +22,7 @@ import {
 } from './imageProcessor';
 import { importProductFromUrl } from './urlImporter';
 import { evaluateSuitability, findDuplicateOwnedItem } from '../advisor/fitRules';
-import { getColorSwatch, normalizeColor, normalizeColorToken } from '../../lib/colors';
+import { COLOR_SWATCH, getColorSwatch, normalizeColor, normalizeColorToken } from '../../lib/colors';
 import type { ItemCategory, ItemStatus, UserProfile, WardrobeItem } from '../../lib/types';
 
 interface AddItemModalProps {
@@ -42,21 +42,7 @@ const OCCASIONS = ['casual', 'smart_casual', 'formal', 'ethnic', 'sporty'];
 const SEASONS = ['summer', 'monsoon', 'winter', 'all_season'];
 const PATTERNS = ['solid', 'striped', 'checked', 'printed', 'textured'];
 const FABRIC_SUGGESTIONS = ['cotton', 'linen', 'denim', 'polyester', 'fleece', 'wool', 'knit', 'silk'];
-const COLOR_SUGGESTIONS = [
-  'white',
-  'cream',
-  'beige',
-  'light_blue',
-  'navy',
-  'indigo',
-  'olive',
-  'charcoal',
-  'grey',
-  'black',
-  'khaki',
-  'brown',
-  'maroon',
-];
+const COLOR_SUGGESTIONS = Object.keys(COLOR_SWATCH);
 const FIT_SUGGESTIONS = [
   'slim_tapered',
   'straight',

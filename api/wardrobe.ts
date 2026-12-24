@@ -55,7 +55,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // GET: Full app bootstrap state (profile + items w/ signed URLs + recent check-ins)
     // -----------------------------------------------------------------------
     if (req.method === 'GET') {
-      const [profileRes, itemsRes, checkInsRes] = await Promise.all([
+      const [profileRes, itemsRes, checkInsRes, outfitsRes] = await Promise.all([
         supabase.from('user_profile').select('*').eq('id', 'default').single(),
         supabase.from('wardrobe_items').select('*').order('created_at', { ascending: false }),
         supabase
@@ -63,6 +63,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
           .select('*')
           .order('created_at', { ascending: false })
           .limit(10),
+        supabase
+          .from('saved_outfits')
+          .select('*')
+          .order('created_at', { ascending: false }),
       ]);
 
       if (profileRes.error && profileRes.error.code !== 'PGRST116') {
@@ -70,6 +74,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       if (itemsRes.error) throw itemsRes.error;
       if (checkInsRes.error) throw checkInsRes.error;
+      if (outfitsRes.error) {
+        console.warn('/api/wardrobe: saved_outfits query skipped:', outfitsRes.error.message);
+      }
 
       let profile = profileRes.data;
       if (!profile) {
@@ -88,6 +95,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         profile,
         items: signedItems,
         recentCheckIns: checkInsRes.data ?? [],
+        savedOutfits: outfitsRes.error ? [] : (outfitsRes.data ?? []),
       });
       return;
     }
@@ -97,6 +105,31 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // -----------------------------------------------------------------------
     if (req.method === 'POST') {
       const body = (req.body ?? {}) as Record<string, unknown>;
+
+      if (resource === 'outfits') {
+        const payload = {
+          name: parseOptionalText(body.name, 80),
+          top_id: typeof body.top_id === 'string' && body.top_id ? body.top_id : null,
+          bottom_id: typeof body.bottom_id === 'string' && body.bottom_id ? body.bottom_id : null,
+          layer_id: typeof body.layer_id === 'string' && body.layer_id ? body.layer_id : null,
+          footwear_id:
+            typeof body.footwear_id === 'string' && body.footwear_id ? body.footwear_id : null,
+          occasion: parseOptionalText(body.occasion, 40),
+          favorite: body.favorite === undefined ? true : Boolean(body.favorite),
+        };
+        if (!payload.top_id && !payload.bottom_id) {
+          res.status(400).json({ error: 'At least top_id or bottom_id is required.' });
+          return;
+        }
+        const { data: outfit, error } = await supabase
+          .from('saved_outfits')
+          .insert(payload)
+          .select('*')
+          .single();
+        if (error) throw error;
+        res.status(201).json({ outfit });
+        return;
+      }
 
       if (resource === 'checkin') {
         const detected_undertone = String(body.detected_undertone ?? 'neutral');
@@ -329,6 +362,45 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method === 'PATCH') {
       const body = (req.body ?? {}) as Record<string, unknown>;
 
+      if (resource === 'outfits') {
+        const id = typeof body.id === 'string' ? body.id : '';
+        if (!id) {
+          res.status(400).json({ error: 'Outfit id is required.' });
+          return;
+        }
+        const patch: Record<string, unknown> = {};
+        if (body.name !== undefined) patch.name = parseOptionalText(body.name, 80);
+        if (body.favorite !== undefined) patch.favorite = Boolean(body.favorite);
+        if (body.occasion !== undefined) patch.occasion = parseOptionalText(body.occasion, 40);
+        if (body.logWear === true) {
+          const { data: current, error: fetchErr } = await supabase
+            .from('saved_outfits')
+            .select('times_worn')
+            .eq('id', id)
+            .single();
+          if (fetchErr) throw fetchErr;
+          patch.times_worn = (Number(current?.times_worn) || 0) + 1;
+          patch.last_worn_at = new Date().toISOString();
+        } else {
+          if (body.times_worn !== undefined) {
+            const n = Number(body.times_worn);
+            if (Number.isFinite(n) && n >= 0) patch.times_worn = Math.floor(n);
+          }
+          if (body.last_worn_at !== undefined) {
+            patch.last_worn_at = typeof body.last_worn_at === 'string' ? body.last_worn_at : null;
+          }
+        }
+        const { data: outfit, error } = await supabase
+          .from('saved_outfits')
+          .update(patch)
+          .eq('id', id)
+          .select('*')
+          .single();
+        if (error) throw error;
+        res.status(200).json({ outfit });
+        return;
+      }
+
       if (resource === 'profile') {
         const parseNullableNum = (raw: unknown): number | null => {
           if (raw === null || raw === '') return null;
@@ -513,6 +585,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // DELETE: Remove wardrobe item + its private storage cutouts (original & neat)
     // -----------------------------------------------------------------------
     if (req.method === 'DELETE') {
+      if (resource === 'outfits') {
+        const id = typeof req.query.id === 'string' ? req.query.id : '';
+        if (!id) {
+          res.status(400).json({ error: 'Query param id is required.' });
+          return;
+        }
+        const { error } = await supabase.from('saved_outfits').delete().eq('id', id);
+        if (error) throw error;
+        res.status(200).json({ deleted: true, id });
+        return;
+      }
+
       const id = typeof req.query.id === 'string' ? req.query.id : '';
       if (!id) {
         res.status(400).json({ error: 'Query param id is required.' });

@@ -7,7 +7,16 @@ import {
 } from '../src/features/advisor/fitRules';
 import { extractSharedProductUrl } from '../src/features/ingestion/ShareHandler';
 import { detectCapsuleGaps } from '../src/features/advisor/gapDetector';
-import { generateOutfitSuggestions } from '../src/features/pairing/colorMatrix';
+import {
+  classifyGarmentColor,
+  evaluateCandidateUnlock,
+  evaluateCapsuleCoverage,
+  evaluateColorHarmony,
+  evaluatePatternBalance,
+  generateOutfitSuggestions,
+  PAIRING_CONFIG,
+  WARM_BOOST_COLORS,
+} from '../src/features/pairing/colorMatrix';
 import { applyCheckInVote, getUndertoneBoostInfo } from '../src/features/undertone/rollingScore';
 import type { UserProfile, WardrobeItem } from '../src/lib/types';
 
@@ -165,7 +174,156 @@ describe('colorMatrix pairing engine', () => {
     const pairs = generateOutfitSuggestions(items, baseProfile.undertone_scores);
     expect(pairs.length).toBe(1);
     expect(pairs[0].reasons.some((r) => r.includes('navy'))).toBe(true);
-    expect(pairs[0].baseScore).toBe(100);
+    expect(pairs[0].breakdown).toBeDefined();
+    expect(pairs[0].normalizedScore).toBeGreaterThanOrEqual(0);
+    expect(pairs[0].normalizedScore).toBeLessThanOrEqual(1);
+  });
+
+  it('classifies dark navy, olive, and espresso as chromatic neutrals (not noisy hues)', () => {
+    const navy = classifyGarmentColor('navy', '#24344D');
+    const olive = classifyGarmentColor('olive', '#556B2F');
+    const espresso = classifyGarmentColor('brown', '#4A3728');
+    const white = classifyGarmentColor('white', '#FFFFFF');
+    const offWhite = classifyGarmentColor('white', '#FBFBF8');
+
+    expect(white.colorClass).toBe('achromatic_neutral');
+    expect(offWhite.isNeutral).toBe(true);
+    expect(offWhite.isFreeAnchor).toBe(true);
+    expect(navy.colorClass).toBe('chromatic_neutral');
+    expect(olive.colorClass).toBe('chromatic_neutral');
+    expect(espresso.colorClass).toBe('chromatic_neutral');
+    expect(navy.isNeutral).toBe(true);
+    expect(olive.isNeutral).toBe(true);
+    expect(espresso.isNeutral).toBe(true);
+  });
+
+  it('penalizes monochrome pairs with < 20% lightness separation relative to >= 20%', () => {
+    const flatMono = evaluateColorHarmony(
+      makeItem({ id: 't1', color: 'blue', hex_color: '#3A6EA5' }),
+      makeItem({ id: 'b1', category: 'bottom', color: 'blue', hex_color: '#326094' })
+    );
+    const contrastedMono = evaluateColorHarmony(
+      makeItem({ id: 't2', color: 'light_blue', hex_color: '#9EC5EA' }),
+      makeItem({ id: 'b2', category: 'bottom', color: 'blue', hex_color: '#2C5C96' })
+    );
+
+    expect(contrastedMono.score).toBeGreaterThan(flatMono.score);
+    expect(contrastedMono.tags).toContain('monochrome-contrast');
+    expect(flatMono.tags).toContain('flat-monochrome');
+  });
+
+  it('scores all eligible footwear and picks the best match over index 0', () => {
+    const items: WardrobeItem[] = [
+      makeItem({
+        id: 't1',
+        name: 'Crisp White Formal Shirt',
+        category: 'top',
+        sub_category: 'shirt',
+        color: 'white',
+        occasion: ['formal'],
+        status: 'owned',
+      }),
+      makeItem({
+        id: 'b1',
+        name: 'Charcoal Formal Trousers',
+        category: 'bottom',
+        sub_category: 'formal_trousers',
+        color: 'charcoal',
+        occasion: ['formal'],
+        status: 'owned',
+      }),
+      makeItem({
+        id: 's0',
+        name: 'Bright Sporty Sneakers',
+        category: 'footwear',
+        sub_category: 'sneakers',
+        color: 'yellow',
+        hex_color: '#F5D000',
+        occasion: ['sporty'],
+        status: 'owned',
+      }),
+      makeItem({
+        id: 's1',
+        name: 'Black Oxford Shoes',
+        category: 'footwear',
+        sub_category: 'formal',
+        color: 'black',
+        hex_color: '#202020',
+        occasion: ['formal'],
+        status: 'owned',
+      }),
+    ];
+
+    const pairs = generateOutfitSuggestions(items, baseProfile.undertone_scores);
+    expect(pairs.length).toBe(1);
+    expect(pairs[0].footwear?.id).toBe('s1');
+    expect(pairs[0].alternateFootwear?.map((s) => s.id)).toEqual(['s0']);
+    expect(pairs[0].shoeOptions?.length).toBe(2);
+    expect(pairs[0].shoeOptions![0].score).toBeGreaterThan(pairs[0].shoeOptions![1].score);
+  });
+
+  it('degrades gracefully on empty or single-item wardrobes', () => {
+    expect(generateOutfitSuggestions([], baseProfile.undertone_scores)).toEqual([]);
+    expect(
+      generateOutfitSuggestions([makeItem({ id: 'only-top', category: 'top' })], baseProfile.undertone_scores)
+    ).toEqual([]);
+  });
+
+  it('scores two bold patterns lower than one bold pattern plus solid', () => {
+    const twoBold = evaluatePatternBalance([
+      makeItem({ id: 't1', pattern: 'striped' }),
+      makeItem({ id: 'b1', category: 'bottom', pattern: 'checked' }),
+    ]);
+    const oneBold = evaluatePatternBalance([
+      makeItem({ id: 't2', pattern: 'striped' }),
+      makeItem({ id: 'b2', category: 'bottom', pattern: 'solid' }),
+    ]);
+
+    expect(oneBold.score).toBeGreaterThan(twoBold.score);
+    expect(oneBold.tags).toContain('rule-of-one');
+    expect(twoBold.tags).toContain('pattern-clash');
+  });
+
+  it('keeps normalized weight budget summing strictly to 1.00 and warm palette aligned', () => {
+    const w = PAIRING_CONFIG.weights;
+    const total =
+      w.occasionFormality +
+      w.seasonFabric +
+      w.colorHarmony +
+      w.patternBalance +
+      w.classicStructure +
+      w.personalizationRotation;
+    expect(total).toBeCloseTo(1.0, 5);
+    expect(WARM_BOOST_COLORS.has('rust')).toBe(true);
+    expect(WARM_BOOST_COLORS.has('mustard')).toBe(true);
+    expect(WARM_BOOST_COLORS.has('maroon')).toBe(true);
+  });
+});
+
+describe('capsuleAnalysis 3-3-3 module', () => {
+  it('computes 3-3-3 capsule coverage and cost-per-new-outfit unlocked', () => {
+    const owned: WardrobeItem[] = [
+      makeItem({ id: 't1', category: 'top', color: 'white', hex_color: '#FBFBF8' }),
+      makeItem({ id: 't2', category: 'top', color: 'navy', hex_color: '#24344D' }),
+      makeItem({ id: 'b1', category: 'bottom', sub_category: 'jeans', color: 'indigo', hex_color: '#2E4068' }),
+      makeItem({ id: 'b2', category: 'bottom', sub_category: 'chinos', color: 'beige', hex_color: '#D8C5A5' }),
+      makeItem({ id: 's1', category: 'footwear', sub_category: 'sneakers', color: 'white', hex_color: '#FBFBF8' }),
+    ];
+
+    const coverage = evaluateCapsuleCoverage(owned, baseProfile.undertone_scores);
+    expect(coverage.targetOutfits).toBe(27);
+    expect(coverage.viableOutfits).toBeGreaterThanOrEqual(4);
+    expect(coverage.isCapsuleComplete).toBe(false);
+
+    const unlock = evaluateCandidateUnlock(
+      { category: 'top', color: 'olive', hex_color: '#556B2F', price: 1000 },
+      owned,
+      baseProfile.undertone_scores,
+      1700
+    );
+    expect(unlock.newOutfitsUnlocked).toBe(2);
+    expect(unlock.costPerNewOutfit).toBe(500);
+    expect(unlock.withinMonthlyBudget).toBe(true);
   });
 });
 

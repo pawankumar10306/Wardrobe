@@ -55,7 +55,7 @@ const UPPER_BODY_FITS = [
 const ALL_PRESET_FITS = Array.from(new Set([...LOWER_BODY_FITS, ...UPPER_BODY_FITS]));
 
 const PALETTE_SUGGESTIONS: Record<Undertone | 'pending', string[]> = {
-  warm: ['olive', 'cream', 'beige', 'rust', 'navy', 'mustard'],
+  warm: ['olive', 'cream', 'beige', 'rust', 'navy', 'mustard', 'maroon'],
   cool: ['navy', 'charcoal', 'light_blue', 'maroon', 'white', 'grey'],
   neutral: ['white', 'navy', 'olive', 'beige', 'sage', 'grey'],
   pending: ['navy', 'olive', 'cream', 'light_blue', 'beige', 'maroon'],

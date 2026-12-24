@@ -11,15 +11,19 @@ import { CheckInModal } from './features/undertone/CheckInModal';
 import { NextBuyView } from './features/advisor/NextBuyView';
 import { getUndertoneBoostInfo } from './features/undertone/rollingScore';
 import {
+  createSavedOutfit,
   deleteItem,
+  deleteSavedOutfit,
   generateNeatGarmentImage,
   updateItem,
+  updateSavedOutfit,
   writeBootstrapCache,
 } from './lib/supabase';
 import { removeFromCache, syncItemsCache, syncPendingUploads } from './lib/syncQueue';
 import type {
   CheckInLog,
   ItemStatus,
+  SavedOutfit,
   UserProfile,
   WardrobeBootstrap,
   WardrobeItem,
@@ -40,6 +44,9 @@ const WardrobeShell: React.FC<{
   const [recentCheckIns, setRecentCheckIns] = useState<CheckInLog[]>(
     initialData.recentCheckIns
   );
+  const [savedOutfits, setSavedOutfits] = useState<SavedOutfit[]>(
+    initialData.savedOutfits ?? []
+  );
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -58,13 +65,14 @@ const WardrobeShell: React.FC<{
     setProfile(initialData.profile);
     setItems(initialData.items);
     setRecentCheckIns(initialData.recentCheckIns);
+    setSavedOutfits(initialData.savedOutfits ?? []);
   }, [initialData]);
 
   // Keep offline & instant-boot cache fresh whenever state changes
   useEffect(() => {
-    writeBootstrapCache({ profile, items, recentCheckIns });
+    writeBootstrapCache({ profile, items, recentCheckIns, savedOutfits });
     void syncItemsCache(items);
-  }, [profile, items, recentCheckIns]);
+  }, [profile, items, recentCheckIns, savedOutfits]);
 
   // Flush offline outbox on load / reconnect & handle share_target
   useEffect(() => {
@@ -375,6 +383,167 @@ const WardrobeShell: React.FC<{
     [items, showToast]
   );
 
+  const handleSaveOutfit = useCallback(
+    async (payload: {
+      top: WardrobeItem;
+      bottom: WardrobeItem;
+      layer?: WardrobeItem;
+      footwear?: WardrobeItem;
+      occasion?: string;
+    }) => {
+      const existing = savedOutfits.find(
+        (o) =>
+          o.top_id === payload.top.id &&
+          o.bottom_id === payload.bottom.id &&
+          (o.footwear_id ?? null) === (payload.footwear?.id ?? null)
+      );
+      if (existing) {
+        try {
+          await deleteSavedOutfit(existing.id);
+          setSavedOutfits((prev) => prev.filter((o) => o.id !== existing.id));
+          showToast({ message: 'Removed from Saved Outfits.', variant: 'info' });
+        } catch (err) {
+          showToast({
+            message: (err as Error).message || 'Could not remove saved outfit.',
+            variant: 'error',
+          });
+        }
+        return;
+      }
+
+      try {
+        const { outfit } = await createSavedOutfit({
+          name: `${payload.top.name} + ${payload.bottom.name}`,
+          top_id: payload.top.id,
+          bottom_id: payload.bottom.id,
+          layer_id: payload.layer?.id ?? null,
+          footwear_id: payload.footwear?.id ?? null,
+          occasion: payload.occasion ?? null,
+          favorite: true,
+        });
+        setSavedOutfits((prev) => [outfit, ...prev]);
+        showToast({ message: 'Saved outfit to Pair → Saved.', variant: 'success' });
+      } catch (err) {
+        showToast({
+          message: (err as Error).message || 'Could not save outfit.',
+          variant: 'error',
+        });
+      }
+    },
+    [savedOutfits, showToast]
+  );
+
+  const handleUpdateSavedOutfit = useCallback(
+    async (id: string, patch: Partial<Pick<SavedOutfit, 'name' | 'favorite'>>) => {
+      const prevOutfits = savedOutfits;
+      setSavedOutfits((prev) => prev.map((o) => (o.id === id ? { ...o, ...patch } : o)));
+      try {
+        const { outfit } = await updateSavedOutfit(id, patch);
+        setSavedOutfits((prev) => prev.map((o) => (o.id === id ? outfit : o)));
+      } catch (err) {
+        setSavedOutfits(prevOutfits);
+        showToast({
+          message: (err as Error).message || 'Could not update saved outfit.',
+          variant: 'error',
+        });
+      }
+    },
+    [savedOutfits, showToast]
+  );
+
+  const handleDeleteSavedOutfit = useCallback(
+    async (id: string) => {
+      const prevOutfits = savedOutfits;
+      setSavedOutfits((prev) => prev.filter((o) => o.id !== id));
+      try {
+        await deleteSavedOutfit(id);
+        showToast({ message: 'Deleted saved outfit.', variant: 'success' });
+      } catch (err) {
+        setSavedOutfits(prevOutfits);
+        showToast({
+          message: (err as Error).message || 'Could not delete saved outfit.',
+          variant: 'error',
+        });
+      }
+    },
+    [savedOutfits, showToast]
+  );
+
+  const handleLogOutfitWear = useCallback(
+    async (payload: {
+      top?: WardrobeItem;
+      bottom?: WardrobeItem;
+      layer?: WardrobeItem;
+      footwear?: WardrobeItem;
+      savedOutfitId?: string;
+    }) => {
+      const wearItems = [payload.top, payload.bottom, payload.layer, payload.footwear].filter(
+        (i): i is WardrobeItem => Boolean(i && !i.id.startsWith('local-'))
+      );
+      const uniqueIds = Array.from(new Set(wearItems.map((i) => i.id)));
+      const nowIso = new Date().toISOString();
+
+      const prevItems = items;
+      const prevOutfits = savedOutfits;
+
+      // Optimistic updates for constituent garments + optional saved outfit
+      setItems((prev) =>
+        prev.map((i) =>
+          uniqueIds.includes(i.id)
+            ? { ...i, times_worn: (i.times_worn ?? 0) + 1, last_worn_at: nowIso }
+            : i
+        )
+      );
+      if (payload.savedOutfitId) {
+        setSavedOutfits((prev) =>
+          prev.map((o) =>
+            o.id === payload.savedOutfitId
+              ? { ...o, times_worn: (o.times_worn ?? 0) + 1, last_worn_at: nowIso }
+              : o
+          )
+        );
+      }
+
+      try {
+        const itemUpdates = uniqueIds.map((id) => {
+          const target = prevItems.find((i) => i.id === id);
+          const nextCount = (target?.times_worn ?? 0) + 1;
+          return updateItem(id, { times_worn: nextCount, last_worn_at: nowIso });
+        });
+        const outfitUpdate = payload.savedOutfitId
+          ? updateSavedOutfit(payload.savedOutfitId, { logWear: true })
+          : Promise.resolve(null);
+
+        const [itemResults, outfitResult] = await Promise.all([
+          Promise.all(itemUpdates),
+          outfitUpdate,
+        ]);
+
+        const updatedMap = new Map(itemResults.map((r) => [r.item.id, r.item]));
+        setItems((prev) => prev.map((i) => updatedMap.get(i.id) ?? i));
+        if (outfitResult?.outfit) {
+          setSavedOutfits((prev) =>
+            prev.map((o) => (o.id === outfitResult.outfit.id ? outfitResult.outfit : o))
+          );
+        }
+
+        showToast({
+          message: `Logged outfit wear across ${uniqueIds.length} item${uniqueIds.length === 1 ? '' : 's'}.`,
+          variant: 'success',
+          durationMs: 2200,
+        });
+      } catch (err) {
+        setItems(prevItems);
+        setSavedOutfits(prevOutfits);
+        showToast({
+          message: (err as Error).message || 'Could not log outfit wear.',
+          variant: 'error',
+        });
+      }
+    },
+    [items, savedOutfits, showToast]
+  );
+
   const handleCheckInUpdated = useCallback((updatedProfile: UserProfile, log: CheckInLog) => {
     setProfile(updatedProfile);
     setRecentCheckIns((prev) => [log, ...prev].slice(0, 10));
@@ -567,7 +736,17 @@ const WardrobeShell: React.FC<{
           </div>
         )}
 
-        {tab === 'pair' && <OutfitSuggester items={items} profile={profile} />}
+        {tab === 'pair' && (
+          <OutfitSuggester
+            items={items}
+            profile={profile}
+            savedOutfits={savedOutfits}
+            onSaveOutfit={handleSaveOutfit}
+            onUpdateSavedOutfit={handleUpdateSavedOutfit}
+            onDeleteSavedOutfit={handleDeleteSavedOutfit}
+            onLogOutfitWear={handleLogOutfitWear}
+          />
+        )}
 
         {tab === 'checkin' && (
           <CheckInModal

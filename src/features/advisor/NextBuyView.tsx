@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { detectCapsuleGaps } from './gapDetector';
 import { evaluateSuitability } from './fitRules';
+import { evaluateCandidateUnlock, evaluateCapsuleCoverage } from '../pairing/capsuleAnalysis';
 import { importProductFromUrl } from '../ingestion/urlImporter';
 import { createItem } from '../../lib/supabase';
 import { MasonryGrid } from '../../components/MasonryGrid';
@@ -50,6 +51,11 @@ export const NextBuyView: React.FC<NextBuyViewProps> = ({
     [items, profile.undertone_scores]
   );
 
+  const capsuleCoverage = useMemo(
+    () => evaluateCapsuleCoverage(items, profile.undertone_scores),
+    [items, profile.undertone_scores]
+  );
+
   const missingGaps = gaps.filter((g) => g.isMissing);
   const wishlistItems = items.filter((i) => i.status === 'wishlist');
 
@@ -70,6 +76,26 @@ export const NextBuyView: React.FC<NextBuyViewProps> = ({
       gaps
     );
   }, [draft, profile, gaps]);
+
+  const unlockReport = useMemo(() => {
+    if (!draft) return null;
+    return evaluateCandidateUnlock(
+      {
+        name: draft.name,
+        category: draft.category,
+        sub_category: draft.sub_category,
+        color: draft.color || 'neutral',
+        hex_color: draft.hex_color ?? null,
+        fit: draft.fit,
+        rise: draft.rise,
+        occasion: draft.occasion,
+        price: draft.price,
+      },
+      items,
+      profile.undertone_scores,
+      profile.monthly_budget || 1700
+    );
+  }, [draft, items, profile.undertone_scores, profile.monthly_budget]);
 
   const handleEvaluate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -209,6 +235,15 @@ export const NextBuyView: React.FC<NextBuyViewProps> = ({
                   {evaluation.budgetScore}
                   {evaluation.gapBonus > 0 ? ` · Gap +${evaluation.gapBonus}` : ''}
                 </p>
+                {unlockReport && (
+                  <p className="mt-0.5 text-[11px] font-medium text-cognac">
+                    Unlocks {unlockReport.newOutfitsUnlocked} outfit
+                    {unlockReport.newOutfitsUnlocked === 1 ? '' : 's'}
+                    {unlockReport.costPerNewOutfit !== null
+                      ? ` · ₹${unlockReport.costPerNewOutfit}/outfit`
+                      : ''}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -315,6 +350,30 @@ export const NextBuyView: React.FC<NextBuyViewProps> = ({
             </button>
           </div>
         )}
+      </div>
+
+      {/* 3-3-3 Mini-Capsule Coverage */}
+      <div className="rounded-2xl border border-sand/80 bg-cream p-4 shadow-cozy">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="font-display text-sm font-semibold text-espresso">
+              3-3-3 Capsule Coverage
+            </h3>
+            <p className="mt-0.5 text-[11px] text-taupe">
+              {capsuleCoverage.qualifyingTops}/3 tops · {capsuleCoverage.qualifyingBottoms}/3 bottoms ·{' '}
+              {capsuleCoverage.qualifyingShoes}/3 shoes cross-matching
+            </p>
+          </div>
+          <span className="font-display text-sm font-semibold tabular-nums text-cognac">
+            {capsuleCoverage.viableOutfits}/{capsuleCoverage.targetOutfits}
+          </span>
+        </div>
+        <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-sand/60">
+          <div
+            className="h-full rounded-full bg-cognac transition-all"
+            style={{ width: `${capsuleCoverage.completionPct}%` }}
+          />
+        </div>
       </div>
 
       {/* Capsule Gap Detector */}
