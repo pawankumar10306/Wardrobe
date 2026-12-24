@@ -1,5 +1,5 @@
 import React from 'react';
-import { Trash2, CheckCircle2, Scissors, Shirt, Pencil, Loader2 } from 'lucide-react';
+import { Trash2, CheckCircle2, Scissors, Shirt, Pencil, Loader2, Sparkles } from 'lucide-react';
 import { getHemBadge } from '../features/advisor/fitRules';
 import { getColorSwatch } from '../lib/colors';
 import type { WardrobeItem } from '../lib/types';
@@ -29,11 +29,17 @@ export function getEstimatedCardHeight(
   const { heightRatio } = getItemMediaAspect(item);
   const imageHeight = columnWidth * heightRatio;
   const baseMetaHeight = 84;
-  const hemHeight = getHemBadge(item.category, item.inseam_in, targetInseam, item.sub_category)
+  const hemHeight = getHemBadge(
+    item.category,
+    item.inseam_in,
+    targetInseam,
+    item.sub_category,
+    Boolean(item.is_hemmed)
+  )
     ? 30
     : 0;
-  const wishlistHeight = item.status === 'wishlist' ? 38 : 0;
-  return imageHeight + baseMetaHeight + hemHeight + wishlistHeight;
+  const actionHeight = item.status === 'wishlist' || item.status === 'owned' ? 34 : 0;
+  return imageHeight + baseMetaHeight + hemHeight + actionHeight;
 }
 
 interface ItemCardProps {
@@ -41,8 +47,11 @@ interface ItemCardProps {
   targetInseam?: number;
   onDelete?: (item: WardrobeItem) => void;
   onMarkOwned?: (item: WardrobeItem) => void;
+  onLogWear?: (item: WardrobeItem) => void;
+  onToggleNeat?: (item: WardrobeItem) => void;
   onEdit?: (item: WardrobeItem) => void;
   busy?: boolean;
+  neatBusy?: boolean;
   compact?: boolean;
 }
 
@@ -51,12 +60,28 @@ export const ItemCard: React.FC<ItemCardProps> = React.memo(({
   targetInseam = 26.5,
   onDelete,
   onMarkOwned,
+  onLogWear,
+  onToggleNeat,
   onEdit,
   busy = false,
+  neatBusy = false,
   compact = false,
 }) => {
-  const hemBadge = getHemBadge(item.category, item.inseam_in, targetInseam, item.sub_category);
+  const hemBadge = getHemBadge(
+    item.category,
+    item.inseam_in,
+    targetInseam,
+    item.sub_category,
+    Boolean(item.is_hemmed)
+  );
   const { aspectClass } = getItemMediaAspect(item, compact);
+  const timesWorn = item.times_worn ?? 0;
+  const costPerWear =
+    item.price && item.price > 0 && timesWorn > 0
+      ? Math.round(item.price / timesWorn)
+      : null;
+  const hasNeatImage = Boolean(item.neat_image_url);
+  const showingNeat = hasNeatImage && item.active_image === 'neat';
 
   return (
     <article className={`group flex flex-col overflow-clip rounded-2xl border border-sand/80 bg-cream shadow-cozy transition hover:border-clay/60 ${busy ? 'opacity-70' : ''}`}>
@@ -86,10 +111,59 @@ export const ItemCard: React.FC<ItemCardProps> = React.memo(({
           <span className="absolute left-2 top-2 z-10 rounded-full border border-ochre/20 bg-ochre-soft px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ochre">
             Wishlist
           </span>
+        ) : item.status === 'archived' ? (
+          <span className="absolute left-2 top-2 z-10 rounded-full border border-sand bg-linen/95 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-taupe">
+            Archived
+          </span>
         ) : null}
 
-        {(onEdit || onDelete) && (
+        {neatBusy && (
+          <span className="absolute bottom-2 left-2 z-10 inline-flex items-center gap-1 rounded-full border border-cognac/20 bg-cream/95 px-2 py-0.5 text-[9px] font-semibold text-cognac shadow-sm">
+            <Loader2 className="h-2.5 w-2.5 animate-spin" /> Ironing…
+          </span>
+        )}
+        {!neatBusy && showingNeat && (
+          <span className="absolute bottom-2 left-2 z-10 rounded-full border border-cognac/20 bg-cream/90 px-2 py-0.5 text-[9px] font-semibold text-cognac backdrop-blur-sm">
+            Neat
+          </span>
+        )}
+
+        {(onToggleNeat || onEdit || onDelete) && (
           <div className="absolute right-2 top-2 z-10 flex flex-col gap-1.5">
+            {onToggleNeat && !item.pending_sync && item.image_url && (
+              <button
+                type="button"
+                disabled={busy || neatBusy}
+                onClick={() => onToggleNeat(item)}
+                title={
+                  neatBusy
+                    ? 'Generating ironed look…'
+                    : hasNeatImage
+                      ? showingNeat
+                        ? 'Showing ironed look — tap for original'
+                        : 'Showing original — tap for ironed look'
+                      : 'Generate ironed studio look'
+                }
+                aria-label={
+                  hasNeatImage
+                    ? showingNeat
+                      ? `Switch ${item.name} to original photo`
+                      : `Switch ${item.name} to ironed photo`
+                    : `Generate ironed photo for ${item.name}`
+                }
+                className={`flex h-7 w-7 items-center justify-center rounded-full border shadow-sm backdrop-blur-sm transition active:scale-95 disabled:opacity-60 ${
+                  showingNeat
+                    ? 'border-cognac/40 bg-cognac text-cream hover:bg-cognac-dark'
+                    : 'border-sand/80 bg-cream/90 text-taupe hover:bg-cream hover:text-cognac'
+                }`}
+              >
+                {neatBusy ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" />
+                )}
+              </button>
+            )}
             {onEdit && !item.pending_sync && (
               <button
                 type="button"
@@ -126,6 +200,17 @@ export const ItemCard: React.FC<ItemCardProps> = React.memo(({
               ₹{item.price}
             </span>
           ) : null}
+
+        {neatBusy && (
+          <span className="absolute bottom-2 left-2 z-10 inline-flex items-center gap-1 rounded-full border border-cognac/20 bg-cream/95 px-2 py-0.5 text-[9px] font-semibold text-cognac shadow-sm">
+            <Loader2 className="h-2.5 w-2.5 animate-spin" /> Ironing…
+          </span>
+        )}
+        {!neatBusy && showingNeat && (
+          <span className="absolute bottom-2 left-2 z-10 rounded-full border border-cognac/20 bg-cream/90 px-2 py-0.5 text-[9px] font-semibold text-cognac backdrop-blur-sm">
+            Neat
+          </span>
+        )}
         </div>
 
         <div className="flex flex-wrap gap-1">
@@ -166,6 +251,11 @@ export const ItemCard: React.FC<ItemCardProps> = React.memo(({
               {item.fit.replace(/_/g, ' ')}
             </span>
           )}
+          {item.pattern && item.pattern !== 'solid' && (
+            <span className="rounded-full bg-linen px-2 py-0.5 text-[10px] font-medium capitalize text-taupe">
+              {item.pattern.replace(/_/g, ' ')}
+            </span>
+          )}
         </div>
 
         {hemBadge && (
@@ -189,6 +279,24 @@ export const ItemCard: React.FC<ItemCardProps> = React.memo(({
                 <CheckCircle2 className="h-3 w-3" />
               )}
               Own
+            </button>
+          </div>
+        )}
+
+        {onLogWear && item.status === 'owned' && !item.pending_sync && (
+          <div className="mt-auto flex items-center justify-between gap-2 pt-1 text-[10px] text-taupe">
+            <span className="tabular-nums">
+              {timesWorn > 0
+                ? `${timesWorn}×${costPerWear ? ` · ₹${costPerWear}/wear` : ''}`
+                : item.brand || 'Unworn'}
+            </span>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onLogWear(item)}
+              className="shrink-0 rounded-lg border border-sand bg-linen px-2 py-1 text-[10px] font-semibold text-espresso transition hover:border-cognac hover:bg-oat active:scale-95 disabled:opacity-50"
+            >
+              +1 Wear
             </button>
           </div>
         )}

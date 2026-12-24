@@ -28,20 +28,31 @@ export function getServiceSupabase(): SupabaseClient {
   return cachedClient;
 }
 
-export async function attachSignedUrls<T extends { storage_path?: string | null; image_url?: string | null }>(
+export async function attachSignedUrls<
+  T extends {
+    storage_path?: string | null;
+    neat_storage_path?: string | null;
+    active_image?: string | null;
+    image_url?: string | null;
+  }
+>(
   supabase: SupabaseClient,
   items: T[]
-): Promise<T[]> {
+): Promise<(T & { original_image_url?: string | null; neat_image_url?: string | null })[]> {
   const paths = Array.from(
     new Set(
       items
-        .map((item) => item.storage_path)
+        .flatMap((item) => [item.storage_path, item.neat_storage_path])
         .filter((p): p is string => typeof p === 'string' && p.length > 0)
     )
   );
 
   if (paths.length === 0) {
-    return items;
+    return items.map((item) => ({
+      ...item,
+      original_image_url: item.image_url ?? null,
+      neat_image_url: null,
+    }));
   }
 
   const { data, error } = await supabase.storage
@@ -60,12 +71,17 @@ export async function attachSignedUrls<T extends { storage_path?: string | null;
   }
 
   return items.map((item) => {
-    if (item.storage_path && urlMap.has(item.storage_path)) {
-      return {
-        ...item,
-        image_url: urlMap.get(item.storage_path) ?? item.image_url ?? null,
-      };
-    }
-    return item;
+    const originalUrl =
+      (item.storage_path ? urlMap.get(item.storage_path) : null) ?? item.image_url ?? null;
+    const neatUrl = item.neat_storage_path ? (urlMap.get(item.neat_storage_path) ?? null) : null;
+    const displayUrl =
+      item.active_image === 'neat' && neatUrl ? neatUrl : originalUrl;
+
+    return {
+      ...item,
+      original_image_url: originalUrl,
+      neat_image_url: neatUrl,
+      image_url: displayUrl,
+    };
   });
 }

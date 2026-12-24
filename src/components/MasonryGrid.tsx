@@ -6,8 +6,11 @@ interface MasonryGridProps {
   items: WardrobeItem[];
   targetInseam?: number;
   busyItemId?: string | null;
+  neatBusyIds?: Set<string>;
   onDelete?: (item: WardrobeItem) => void;
   onMarkOwned?: (item: WardrobeItem) => void;
+  onLogWear?: (item: WardrobeItem) => void;
+  onToggleNeat?: (item: WardrobeItem) => void;
   onEdit?: (item: WardrobeItem) => void;
 }
 
@@ -17,8 +20,11 @@ export const MasonryGrid: React.FC<MasonryGridProps> = React.memo(({
   items,
   targetInseam = 26.5,
   busyItemId,
+  neatBusyIds,
   onDelete,
   onMarkOwned,
+  onLogWear,
+  onToggleNeat,
   onEdit,
 }) => {
   const columns = useMemo(() => {
@@ -51,8 +57,11 @@ export const MasonryGrid: React.FC<MasonryGridProps> = React.memo(({
               item={item}
               targetInseam={targetInseam}
               busy={busyItemId === item.id}
+              neatBusy={Boolean(neatBusyIds?.has(item.id))}
               onDelete={onDelete}
               onMarkOwned={onMarkOwned}
+              onLogWear={onLogWear}
+              onToggleNeat={onToggleNeat}
               onEdit={onEdit}
             />
           ))}

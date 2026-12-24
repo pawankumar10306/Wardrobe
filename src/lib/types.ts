@@ -1,8 +1,11 @@
 export type ItemCategory = 'top' | 'bottom' | 'footwear' | 'layer';
-export type ItemStatus = 'owned' | 'wishlist';
+export type ItemStatus = 'owned' | 'wishlist' | 'archived';
+export type ActiveImage = 'original' | 'neat';
 export type Undertone = 'warm' | 'cool' | 'neutral';
 export type LightingQuality = 'good' | 'mixed' | 'poor';
 export type Occasion = 'casual' | 'smart_casual' | 'formal' | 'ethnic' | 'sporty';
+export type Season = 'summer' | 'monsoon' | 'winter' | 'all_season';
+export type Pattern = 'solid' | 'striped' | 'checked' | 'printed' | 'textured';
 
 export interface UndertoneScores {
   warm: number;
@@ -37,17 +40,45 @@ export interface WardrobeItem {
   color: string;
   secondary_colors?: string[];
   hex_color?: string | null;
+  pattern?: string | null;
+  fabric?: string | null;
+  season?: string[];
   fit?: string | null;
   rise?: string | null;
   inseam_in?: number | null;
+  is_hemmed?: boolean;
+  brand?: string | null;
+  size?: string | null;
+  purchase_date?: string | null;
+  notes?: string | null;
   occasion: string[];
   image_url?: string | null;
+  original_image_url?: string | null;
+  neat_image_url?: string | null;
   storage_path?: string | null;
+  neat_storage_path?: string | null;
+  active_image?: ActiveImage;
   source_url?: string | null;
   price?: number | null;
+  times_worn?: number;
+  last_worn_at?: string | null;
   status: ItemStatus;
   created_at: string;
   pending_sync?: boolean;
+}
+
+export interface SavedOutfit {
+  id: string;
+  name?: string | null;
+  top_id?: string | null;
+  bottom_id?: string | null;
+  layer_id?: string | null;
+  footwear_id?: string | null;
+  occasion?: string | null;
+  favorite: boolean;
+  times_worn: number;
+  last_worn_at?: string | null;
+  created_at: string;
 }
 
 export interface CheckInLog {
@@ -96,6 +127,9 @@ export interface TaggedItemDraft {
   color: string;
   secondary_colors?: string[];
   hex_color?: string | null;
+  pattern?: string | null;
+  fabric?: string | null;
+  season?: string[];
   fit?: string | null;
   rise?: string | null;
   inseam_in?: number | null;

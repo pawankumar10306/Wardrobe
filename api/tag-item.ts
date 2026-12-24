@@ -47,6 +47,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             'Use simple lowercase color names (e.g., white, cream, beige, olive, navy, light_blue, charcoal, grey, black, maroon, indigo, khaki, brown).',
             'Return color as the single dominant garment color. For colourblocked or multi-color items (e.g. sneakers with white base + navy + grey panels), return up to 3 additional visible accent colors in secondary_colors (excluding the dominant color); return an empty array [] for solid single-color items.',
             'Return hex_color as a valid 6-digit hex code (e.g. #556B2F) matching the dominant garment color, ignoring white/background pixels.',
+            'For pattern, return one of: solid, striped, checked, printed, textured (or null if unclear).',
+            'For fabric, return a short lowercase fabric guess if clearly visible or stated (e.g. cotton, linen, denim, polyester, fleece, wool, silk, knit), otherwise null.',
+            'For season, return 1 to 3 items from: summer, monsoon, winter, all_season.',
             'For fit, use values like slim_tapered, straight, slim, regular, relaxed, baggy, oversized, pleated, skinny, longline, crop, ankle_length if visible or stated, otherwise null.',
             'For rise (bottoms only), use low_rise, mid_rise, high_rise, or null.',
             'For inseam_in (bottoms only, numeric inches e.g. 30), extract if shown on a product page screenshot, otherwise null.',
@@ -83,6 +86,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             hex_color: {
               type: Type.STRING,
               description: 'Valid 6-digit hex string for dominant garment color, e.g. #556B2F',
+            },
+            pattern: {
+              type: Type.STRING,
+              nullable: true,
+              enum: ['solid', 'striped', 'checked', 'printed', 'textured'],
+            },
+            fabric: {
+              type: Type.STRING,
+              nullable: true,
+              description: 'e.g. cotton, linen, denim, fleece, wool, knit',
+            },
+            season: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: '1 to 3 values from: summer, monsoon, winter, all_season',
             },
             fit: { type: Type.STRING, nullable: true },
             rise: { type: Type.STRING, nullable: true },

@@ -24,6 +24,7 @@ export interface CandidateProduct {
   fit?: string | null;
   rise?: string | null;
   inseam_in?: number | null;
+  is_hemmed?: boolean;
   price?: number | null;
 }
 
@@ -58,9 +59,10 @@ export function getHemBadge(
   category: string,
   inseamIn?: number | null,
   targetInseam: number = 26.5,
-  subCategory?: string | null
+  subCategory?: string | null,
+  isHemmed: boolean = false
 ): string | null {
-  if (category !== 'bottom') return null;
+  if (category !== 'bottom' || isHemmed) return null;
   if (inseamIn !== null && inseamIn !== undefined) {
     if (inseamIn >= 30 && inseamIn <= 32) {
       return `Hem to ~${targetInseam}" (keep original hem)`;
@@ -115,12 +117,13 @@ export function evaluateSuitability(
 
   fitScore = Math.max(0, Math.min(100, fitScore));
 
-  // Hem badge for 30"-32" inseam or unspecified regular-length bottomwear
+  // Hem badge for 30"-32" inseam or unspecified regular-length bottomwear (unless already hemmed)
   const hemBadge = getHemBadge(
     product.category,
     product.inseam_in,
     profile.target_inseam || 26.5,
-    product.sub_category
+    product.sub_category,
+    Boolean(product.is_hemmed)
   );
   if (hemBadge) {
     badges.push(hemBadge);

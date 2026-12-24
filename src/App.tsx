@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Shirt, Layers, User, ShoppingBag, Plus, Lock, RefreshCw } from 'lucide-react';
+import { Shirt, Layers, User, ShoppingBag, Plus, Lock, RefreshCw, Search, X } from 'lucide-react';
 import { AuthGate } from './components/AuthGate';
 import { MasonryGrid } from './components/MasonryGrid';
 import { ConfirmDialog } from './components/ConfirmDialog';
@@ -10,7 +10,12 @@ import { OutfitSuggester } from './features/pairing/OutfitSuggester';
 import { CheckInModal } from './features/undertone/CheckInModal';
 import { NextBuyView } from './features/advisor/NextBuyView';
 import { getUndertoneBoostInfo } from './features/undertone/rollingScore';
-import { deleteItem, updateItem, writeBootstrapCache } from './lib/supabase';
+import {
+  deleteItem,
+  generateNeatGarmentImage,
+  updateItem,
+  writeBootstrapCache,
+} from './lib/supabase';
 import { removeFromCache, syncItemsCache, syncPendingUploads } from './lib/syncQueue';
 import type {
   CheckInLog,
@@ -21,7 +26,7 @@ import type {
 } from './lib/types';
 
 type TabId = 'wardrobe' | 'pair' | 'checkin' | 'buy';
-type StatusFilter = 'all' | 'owned' | 'wishlist';
+type StatusFilter = 'all' | 'owned' | 'wishlist' | 'archived';
 
 const WardrobeShell: React.FC<{
   initialData: WardrobeBootstrap;
@@ -37,7 +42,9 @@ const WardrobeShell: React.FC<{
   );
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
+  const [neatBusyIds, setNeatBusyIds] = useState<Set<string>>(() => new Set());
 
   const [showAdd, setShowAdd] = useState(false);
   const [addDefaultStatus, setAddDefaultStatus] = useState<ItemStatus>('owned');
@@ -106,12 +113,14 @@ const WardrobeShell: React.FC<{
 
   const ownedItems = useMemo(() => items.filter((i) => i.status === 'owned'), [items]);
   const wishlistItems = useMemo(() => items.filter((i) => i.status === 'wishlist'), [items]);
+  const archivedItems = useMemo(() => items.filter((i) => i.status === 'archived'), [items]);
 
   const statusScopedItems = useMemo(() => {
     if (statusFilter === 'owned') return ownedItems;
     if (statusFilter === 'wishlist') return wishlistItems;
-    return items;
-  }, [items, ownedItems, wishlistItems, statusFilter]);
+    if (statusFilter === 'archived') return archivedItems;
+    return items.filter((i) => i.status !== 'archived');
+  }, [items, ownedItems, wishlistItems, archivedItems, statusFilter]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = { all: statusScopedItems.length };
@@ -122,9 +131,30 @@ const WardrobeShell: React.FC<{
   }, [statusScopedItems]);
 
   const filteredWardrobe = useMemo(() => {
-    if (categoryFilter === 'all') return statusScopedItems;
-    return statusScopedItems.filter((i) => i.category === categoryFilter);
-  }, [statusScopedItems, categoryFilter]);
+    const byCategory =
+      categoryFilter === 'all'
+        ? statusScopedItems
+        : statusScopedItems.filter((i) => i.category === categoryFilter);
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return byCategory;
+    return byCategory.filter((item) => {
+      const haystack = [
+        item.name,
+        item.sub_category,
+        item.color,
+        ...(item.secondary_colors ?? []),
+        item.pattern ?? '',
+        item.fabric ?? '',
+        item.brand ?? '',
+        item.size ?? '',
+        item.fit ?? '',
+        item.notes ?? '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [statusScopedItems, categoryFilter, searchQuery]);
 
   const boostInfo = useMemo(
     () => getUndertoneBoostInfo(profile.undertone_scores),
@@ -145,6 +175,73 @@ const WardrobeShell: React.FC<{
     setEditingItem(item);
     setShowAdd(true);
   }, []);
+
+  const runBackgroundNeatEnhance = useCallback(
+    async (target: WardrobeItem, notifyOnError = false) => {
+      setNeatBusyIds((prev) => new Set(prev).add(target.id));
+      try {
+        const { item: enhanced } = await generateNeatGarmentImage(target.id, true);
+        setItems((prev) => prev.map((i) => (i.id === enhanced.id ? enhanced : i)));
+        showToast({
+          message: `Ironed look ready for "${enhanced.name}". Tap ✨ to toggle.`,
+          variant: 'success',
+          durationMs: 2600,
+        });
+      } catch (err) {
+        if (notifyOnError) {
+          showToast({
+            message: (err as Error).message || 'Could not generate ironed look — keeping original.',
+            variant: 'error',
+          });
+        }
+      } finally {
+        setNeatBusyIds((prev) => {
+          const next = new Set(prev);
+          next.delete(target.id);
+          return next;
+        });
+      }
+    },
+    [showToast]
+  );
+
+  const handleToggleNeat = useCallback(
+    async (target: WardrobeItem) => {
+      if (target.neat_image_url) {
+        const nextActive: 'original' | 'neat' =
+          target.active_image === 'neat' ? 'original' : 'neat';
+        const prevItems = items;
+        setItems((prev) =>
+          prev.map((i) =>
+            i.id === target.id
+              ? {
+                  ...i,
+                  active_image: nextActive,
+                  image_url:
+                    nextActive === 'neat'
+                      ? (i.neat_image_url ?? i.image_url)
+                      : (i.original_image_url ?? i.image_url),
+                }
+              : i
+          )
+        );
+        try {
+          const { item } = await updateItem(target.id, { active_image: nextActive });
+          setItems((prev) => prev.map((i) => (i.id === item.id ? item : i)));
+        } catch (err) {
+          setItems(prevItems);
+          showToast({
+            message: (err as Error).message || 'Could not switch image.',
+            variant: 'error',
+          });
+        }
+        return;
+      }
+
+      await runBackgroundNeatEnhance(target, true);
+    },
+    [items, runBackgroundNeatEnhance, showToast]
+  );
 
   const handleCreated = useCallback(
     (item: WardrobeItem, queued = false) => {
@@ -167,8 +264,13 @@ const WardrobeShell: React.FC<{
           variant: 'success',
         });
       }
+
+      // Post-save background neat/ironed garment enhancement (non-blocking)
+      if (!queued && !item.id.startsWith('local-') && (item.storage_path || item.image_url)) {
+        void runBackgroundNeatEnhance(item, false);
+      }
     },
-    [showToast]
+    [showToast, runBackgroundNeatEnhance]
   );
 
   const handleUpdated = useCallback(
@@ -229,6 +331,46 @@ const WardrobeShell: React.FC<{
         setItems(prevItems);
         showToast({
           message: (err as Error).message || 'Could not update item.',
+          variant: 'error',
+        });
+      } finally {
+        setBusyItemId(null);
+      }
+    },
+    [items, showToast]
+  );
+
+  const handleLogWear = useCallback(
+    async (target: WardrobeItem) => {
+      const prevItems = items;
+      const nextCount = (target.times_worn ?? 0) + 1;
+      const nextLastWorn = new Date().toISOString();
+      setItems((prev) =>
+        prev.map((i) =>
+          i.id === target.id ? { ...i, times_worn: nextCount, last_worn_at: nextLastWorn } : i
+        )
+      );
+      setBusyItemId(target.id);
+
+      try {
+        const { item } = await updateItem(target.id, {
+          times_worn: nextCount,
+          last_worn_at: nextLastWorn,
+        });
+        setItems((prev) => prev.map((i) => (i.id === target.id ? item : i)));
+        const cpw =
+          item.price && item.price > 0 && nextCount > 0
+            ? ` · ₹${Math.round(item.price / nextCount)}/wear`
+            : '';
+        showToast({
+          message: `Logged wear #${nextCount} for "${item.name}"${cpw}.`,
+          variant: 'success',
+          durationMs: 2200,
+        });
+      } catch (err) {
+        setItems(prevItems);
+        showToast({
+          message: (err as Error).message || 'Could not log wear.',
           variant: 'error',
         });
       } finally {
@@ -314,12 +456,15 @@ const WardrobeShell: React.FC<{
         {tab === 'wardrobe' && (
           <div className="space-y-3">
             {/* Status filter */}
-            <div className="grid grid-cols-3 gap-1 rounded-xl bg-oat/75 p-1">
+            <div className={`grid gap-1 rounded-xl bg-oat/75 p-1 ${archivedItems.length > 0 ? 'grid-cols-4' : 'grid-cols-3'}`}>
               {(
                 [
-                  { id: 'all', label: `All (${items.length})` },
+                  { id: 'all', label: `All (${ownedItems.length + wishlistItems.length})` },
                   { id: 'owned', label: `Owned (${ownedItems.length})` },
                   { id: 'wishlist', label: `Wishlist (${wishlistItems.length})` },
+                  ...(archivedItems.length > 0
+                    ? [{ id: 'archived' as const, label: `Arch. (${archivedItems.length})` }]
+                    : []),
                 ] as const
               ).map((opt) => (
                 <button
@@ -339,6 +484,30 @@ const WardrobeShell: React.FC<{
                 </button>
               ))}
             </div>
+
+            {/* Search bar */}
+            {items.length > 3 && (
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-clay" />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search name, color, brand, fabric…"
+                  className="w-full rounded-xl border border-sand bg-cream/90 py-2 pl-8 pr-8 text-xs text-espresso outline-none transition placeholder:text-clay focus:border-cognac"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-clay hover:text-espresso"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Category filter chips */}
             <div className="no-scrollbar flex gap-1.5 overflow-x-auto pb-1">
@@ -392,8 +561,11 @@ const WardrobeShell: React.FC<{
                 items={filteredWardrobe}
                 targetInseam={profile.target_inseam}
                 busyItemId={busyItemId}
+                neatBusyIds={neatBusyIds}
                 onDelete={setPendingDelete}
                 onMarkOwned={handleMarkOwned}
+                onLogWear={handleLogWear}
+                onToggleNeat={handleToggleNeat}
                 onEdit={openEditModal}
               />
             )}

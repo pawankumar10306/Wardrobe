@@ -147,15 +147,24 @@ export interface CreateItemPayload {
   color: string;
   secondary_colors?: string[];
   hex_color?: string | null;
+  pattern?: string | null;
+  fabric?: string | null;
+  season?: string[];
   fit?: string | null;
   rise?: string | null;
   inseam_in?: number | null;
+  is_hemmed?: boolean;
+  brand?: string | null;
+  size?: string | null;
+  purchase_date?: string | null;
+  notes?: string | null;
   occasion: string[];
   image_url?: string | null;
   imageBase64?: string;
   mimeType?: string;
   source_url?: string | null;
   price?: number | null;
+  times_worn?: number;
   status: ItemStatus;
 }
 
@@ -168,7 +177,10 @@ export function createItem(payload: CreateItemPayload): Promise<{ item: Wardrobe
 
 export function updateItem(
   id: string,
-  patch: Partial<Omit<WardrobeItem, 'id' | 'created_at'>>
+  patch: Partial<Omit<WardrobeItem, 'id' | 'created_at'>> & {
+    imageBase64?: string;
+    mimeType?: string;
+  }
 ): Promise<{ item: WardrobeItem }> {
   return apiFetch<{ item: WardrobeItem }>('/api/wardrobe', {
     method: 'PATCH',
@@ -180,6 +192,21 @@ export function deleteItem(id: string): Promise<{ deleted: boolean; id: string }
   return apiFetch<{ deleted: boolean; id: string }>(
     `/api/wardrobe?id=${encodeURIComponent(id)}`,
     { method: 'DELETE' }
+  );
+}
+
+export function generateNeatGarmentImage(
+  id: string,
+  autoActivate = true
+): Promise<{ item: WardrobeItem }> {
+  return apiFetch<{ item: WardrobeItem }>(
+    '/api/neat-garment',
+    {
+      method: 'POST',
+      body: JSON.stringify({ id, autoActivate }),
+    },
+    undefined,
+    60000
   );
 }
 

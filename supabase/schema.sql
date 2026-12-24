@@ -46,22 +46,52 @@ create table if not exists public.wardrobe_items (
   color text not null default 'neutral',
   secondary_colors text[] not null default array[]::text[],
   hex_color text, -- e.g., '#556B2F'
+  pattern text, -- e.g., 'solid', 'striped', 'checked', 'printed', 'textured'
+  fabric text, -- e.g., 'cotton', 'linen', 'denim'
+  season text[] not null default array['all_season']::text[],
   fit text,
   rise text,
   inseam_in numeric(4, 1),
+  is_hemmed boolean not null default false,
+  brand text,
+  size text,
+  purchase_date date,
+  notes text,
   occasion text[] not null default array['casual'],
   image_url text,
   storage_path text,
+  neat_storage_path text,
+  active_image text not null default 'original' check (active_image in ('original', 'neat')),
   source_url text,
   price integer,
-  status text not null default 'owned' check (status in ('owned', 'wishlist')),
+  times_worn integer not null default 0 check (times_worn >= 0),
+  last_worn_at timestamptz,
+  status text not null default 'owned' check (status in ('owned', 'wishlist', 'archived')),
   created_at timestamptz not null default now()
 );
 
 create index if not exists idx_wardrobe_items_status on public.wardrobe_items (status);
 create index if not exists idx_wardrobe_items_category on public.wardrobe_items (category);
 
--- 3. Daily Check-In Logs (metadata only — photos are NEVER stored)
+-- 3. Saved / Favorite Outfits
+create table if not exists public.saved_outfits (
+  id uuid primary key default gen_random_uuid(),
+  name text,
+  top_id uuid references public.wardrobe_items(id) on delete set null,
+  bottom_id uuid references public.wardrobe_items(id) on delete set null,
+  layer_id uuid references public.wardrobe_items(id) on delete set null,
+  footwear_id uuid references public.wardrobe_items(id) on delete set null,
+  occasion text,
+  favorite boolean not null default true,
+  times_worn integer not null default 0 check (times_worn >= 0),
+  last_worn_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_saved_outfits_favorite on public.saved_outfits (favorite);
+create index if not exists idx_saved_outfits_created_at on public.saved_outfits (created_at desc);
+
+-- 4. Daily Check-In Logs (metadata only — photos are NEVER stored)
 create table if not exists public.check_in_logs (
   id uuid primary key default gen_random_uuid(),
   detected_undertone text not null check (detected_undertone in ('warm', 'cool', 'neutral')),
@@ -80,9 +110,11 @@ create index if not exists idx_check_in_logs_created_at on public.check_in_logs 
 -- ============================================================================
 alter table public.user_profile enable row level security;
 alter table public.wardrobe_items enable row level security;
+alter table public.saved_outfits enable row level security;
 alter table public.check_in_logs enable row level security;
 
 -- Revoke direct access from anon & authenticated roles as defense-in-depth
 revoke all on public.user_profile from anon, authenticated;
 revoke all on public.wardrobe_items from anon, authenticated;
+revoke all on public.saved_outfits from anon, authenticated;
 revoke all on public.check_in_logs from anon, authenticated;

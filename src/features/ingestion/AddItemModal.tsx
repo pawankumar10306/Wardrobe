@@ -9,6 +9,7 @@ import {
   Upload,
   CheckCircle2,
   Sparkles,
+  ChevronDown,
 } from 'lucide-react';
 import { CameraCapture } from '../../components/CameraCapture';
 import { tagItemImage, updateItem } from '../../lib/supabase';
@@ -38,6 +39,9 @@ interface AddItemModalProps {
 }
 
 const OCCASIONS = ['casual', 'smart_casual', 'formal', 'ethnic', 'sporty'];
+const SEASONS = ['summer', 'monsoon', 'winter', 'all_season'];
+const PATTERNS = ['solid', 'striped', 'checked', 'printed', 'textured'];
+const FABRIC_SUGGESTIONS = ['cotton', 'linen', 'denim', 'polyester', 'fleece', 'wool', 'knit', 'silk'];
 const COLOR_SUGGESTIONS = [
   'white',
   'cream',
@@ -122,6 +126,15 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
   const [sourceUrl, setSourceUrl] = useState('');
   const [occasion, setOccasion] = useState<string[]>(['casual']);
   const [itemStatus, setItemStatus] = useState<ItemStatus>(defaultStatus);
+  const [pattern, setPattern] = useState('');
+  const [fabric, setFabric] = useState('');
+  const [season, setSeason] = useState<string[]>(['all_season']);
+  const [brand, setBrand] = useState('');
+  const [size, setSize] = useState('');
+  const [purchaseDate, setPurchaseDate] = useState('');
+  const [isHemmed, setIsHemmed] = useState(false);
+  const [notes, setNotes] = useState('');
+  const [showMoreDetails, setShowMoreDetails] = useState(false);
 
   const setPreviewObjectUrl = (url: string | null) => {
     if (previewUrlRef.current) {
@@ -161,6 +174,15 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     setSourceUrl('');
     setOccasion(['casual']);
     setItemStatus(nextStatus);
+    setPattern('');
+    setFabric('');
+    setSeason(['all_season']);
+    setBrand('');
+    setSize('');
+    setPurchaseDate('');
+    setIsHemmed(false);
+    setNotes('');
+    setShowMoreDetails(false);
     setError(null);
   };
 
@@ -190,6 +212,25 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       setSourceUrl(editingItem.source_url ?? '');
       setOccasion(editingItem.occasion?.length ? editingItem.occasion : ['casual']);
       setItemStatus(editingItem.status);
+      setPattern(editingItem.pattern ?? '');
+      setFabric(editingItem.fabric ?? '');
+      setSeason(editingItem.season?.length ? editingItem.season : ['all_season']);
+      setBrand(editingItem.brand ?? '');
+      setSize(editingItem.size ?? '');
+      setPurchaseDate(editingItem.purchase_date ?? '');
+      setIsHemmed(Boolean(editingItem.is_hemmed));
+      setNotes(editingItem.notes ?? '');
+      setShowMoreDetails(
+        Boolean(
+          editingItem.pattern ||
+            editingItem.fabric ||
+            editingItem.brand ||
+            editingItem.size ||
+            editingItem.purchase_date ||
+            editingItem.is_hemmed ||
+            editingItem.notes
+        )
+      );
     } else {
       resetForm(defaultStatus);
       if (initialFile) {
@@ -240,11 +281,12 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
         fit: fit || null,
         rise: rise || null,
         inseam_in: inseamIn ? Number(inseamIn) : null,
+        is_hemmed: isHemmed,
         price: price ? Number(price) : null,
       },
       profile
     );
-  }, [name, category, subCategory, color, fit, rise, inseamIn, price, profile]);
+  }, [name, category, subCategory, color, fit, rise, inseamIn, isHemmed, price, profile]);
 
   const isBusyProcessing = tagState === 'working' || cutoutState === 'working';
 
@@ -311,6 +353,9 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       );
     }
     if (tagged.hex_color) setHexColor(tagged.hex_color);
+    if (tagged.pattern) setPattern(tagged.pattern);
+    if (tagged.fabric) setFabric(tagged.fabric);
+    if (tagged.season?.length) setSeason(tagged.season);
     if (tagged.fit) setFit(tagged.fit);
     if (tagged.rise) setRise(tagged.rise);
     if (tagged.inseam_in) setInseamIn(String(tagged.inseam_in));
@@ -425,6 +470,17 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
     );
   };
 
+  const toggleSeason = (s: string) => {
+    setSeason((prev) => {
+      if (s === 'all_season') return ['all_season'];
+      const withoutAll = prev.filter((item) => item !== 'all_season');
+      const next = withoutAll.includes(s)
+        ? withoutAll.filter((item) => item !== s)
+        : [...withoutAll, s];
+      return next.length > 0 ? next : ['all_season'];
+    });
+  };
+
   const addAccentColor = (raw: string) => {
     const token = normalizeColorToken(raw);
     const primary = normalizeColorToken(color);
@@ -452,9 +508,17 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
       color: primaryClean,
       secondary_colors: secondaryColors.filter((c) => c !== primaryClean).slice(0, 3),
       hex_color: /^#[0-9a-fA-F]{6}$/.test(hexColor.trim()) ? hexColor.trim().toUpperCase() : null,
+      pattern: pattern.trim().toLowerCase() || null,
+      fabric: fabric.trim().toLowerCase() || null,
+      season: season.length > 0 ? season : ['all_season'],
       fit: fit.trim().toLowerCase() || null,
       rise: category === 'bottom' ? rise.trim().toLowerCase() || null : null,
       inseam_in: category === 'bottom' && inseamIn ? Number(inseamIn) : null,
+      is_hemmed: category === 'bottom' ? isHemmed : false,
+      brand: brand.trim() || null,
+      size: size.trim() || null,
+      purchase_date: purchaseDate || null,
+      notes: notes.trim() || null,
       occasion: occasion.length > 0 ? occasion : ['casual'],
       price: price ? Number(price) : null,
       status: itemStatus,
@@ -462,7 +526,13 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
 
     try {
       if (editingItem) {
-        const { item } = await updateItem(editingItem.id, payloadBase);
+        const hasNewPhoto = Boolean(processed);
+        const { item } = await updateItem(editingItem.id, {
+          ...payloadBase,
+          ...(hasNewPhoto
+            ? { imageBase64: processed?.base64, mimeType: processed?.mimeType }
+            : {}),
+        });
         onUpdated?.(item);
         onClose();
         return;
@@ -735,17 +805,38 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             </>
           )}
 
-          {isEditing && imageUrl && (
-            <div className="mb-3.5 flex items-center gap-3 rounded-xl border border-sand/60 bg-linen/80 p-2.5">
-              <img
-                src={imageUrl}
-                alt={name || 'Item'}
-                className="h-14 w-14 shrink-0 rounded-lg bg-cream object-contain p-1"
-              />
-              <div className="text-[11px] text-taupe">
-                <p className="font-semibold text-espresso">Update details</p>
-                <p>Changes save directly to your wardrobe.</p>
+          {isEditing && (
+            <div className="mb-3.5 space-y-2 rounded-xl border border-sand/60 bg-linen/80 p-2.5">
+              <div className="flex items-center gap-3">
+                {(previewUrl || imageUrl) ? (
+                  <img
+                    src={previewUrl || imageUrl}
+                    alt={name || 'Item'}
+                    className="h-14 w-14 shrink-0 rounded-lg bg-cream object-contain p-1"
+                  />
+                ) : (
+                  <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg bg-oat text-clay">
+                    <Camera className="h-5 w-5" />
+                  </div>
+                )}
+                <div className="min-w-0 flex-1 text-[11px] text-taupe">
+                  <p className="font-semibold text-espresso">
+                    {previewUrl ? 'New photo ready' : 'Update details or photo'}
+                  </p>
+                  <p>
+                    {cutoutState === 'working'
+                      ? cutoutStage
+                      : 'Changes save directly to your wardrobe.'}
+                  </p>
+                </div>
               </div>
+              <CameraCapture
+                onCapture={handleCameraCapture}
+                facing="environment"
+                cameraLabel="Replace Photo"
+                galleryLabel="Gallery"
+                disabled={saving}
+              />
             </div>
           )}
 
@@ -759,8 +850,8 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
             {/* Status segmented pill */}
             <div>
               <label className="mb-1 block text-[11px] font-medium text-taupe">Save as</label>
-              <div className="grid grid-cols-2 gap-1 rounded-xl bg-oat/80 p-1">
-                {(['owned', 'wishlist'] as const).map((status) => (
+              <div className={`grid gap-1 rounded-xl bg-oat/80 p-1 ${isEditing ? 'grid-cols-3' : 'grid-cols-2'}`}>
+                {(isEditing ? (['owned', 'wishlist', 'archived'] as const) : (['owned', 'wishlist'] as const)).map((status) => (
                   <button
                     key={status}
                     type="button"
@@ -769,7 +860,9 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
                       itemStatus === status
                         ? status === 'wishlist'
                           ? 'bg-ochre text-cream shadow-sm'
-                          : 'bg-espresso text-cream shadow-sm'
+                          : status === 'archived'
+                            ? 'bg-taupe text-cream shadow-sm'
+                            : 'bg-espresso text-cream shadow-sm'
                         : 'text-taupe hover:text-espresso'
                     }`}
                   >
@@ -1034,6 +1127,156 @@ export const AddItemModal: React.FC<AddItemModalProps> = ({
                   </button>
                 ))}
               </div>
+            </div>
+
+            {/* Collapsible More Details */}
+            <div className="rounded-xl border border-sand/70 bg-linen/50">
+              <button
+                type="button"
+                onClick={() => setShowMoreDetails((prev) => !prev)}
+                className="flex w-full items-center justify-between px-3 py-2.5 text-left text-[11px] font-semibold text-espresso"
+              >
+                <span>
+                  More details{' '}
+                  <span className="font-normal text-clay">
+                    (pattern, fabric, brand, size, notes)
+                  </span>
+                </span>
+                <ChevronDown
+                  className={`h-4 w-4 text-clay transition ${showMoreDetails ? 'rotate-180' : ''}`}
+                />
+              </button>
+
+              {showMoreDetails && (
+                <div className="space-y-3 border-t border-sand/60 px-3 pb-3 pt-2.5">
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div>
+                      <label htmlFor="item-pattern" className="mb-1 block text-[11px] font-medium text-taupe">
+                        Pattern
+                      </label>
+                      <select
+                        id="item-pattern"
+                        value={pattern}
+                        onChange={(e) => setPattern(e.target.value)}
+                        className={inputClass}
+                      >
+                        <option value="">Unspecified</option>
+                        {PATTERNS.map((p) => (
+                          <option key={p} value={p}>
+                            {p.charAt(0).toUpperCase() + p.slice(1)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="item-fabric" className="mb-1 block text-[11px] font-medium text-taupe">
+                        Fabric
+                      </label>
+                      <input
+                        id="item-fabric"
+                        list="fabric-options"
+                        type="text"
+                        value={fabric}
+                        onChange={(e) => setFabric(e.target.value)}
+                        placeholder="cotton / linen / denim"
+                        className={inputClass}
+                      />
+                      <datalist id="fabric-options">
+                        {FABRIC_SUGGESTIONS.map((opt) => (
+                          <option key={opt} value={opt} />
+                        ))}
+                      </datalist>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="mb-1 block text-[11px] font-medium text-taupe">Season</label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {SEASONS.map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => toggleSeason(s)}
+                          className={`rounded-full px-2.5 py-1 text-[11px] font-medium capitalize transition ${
+                            season.includes(s)
+                              ? 'bg-espresso text-cream shadow-sm'
+                              : 'bg-oat text-taupe hover:text-espresso'
+                          }`}
+                        >
+                          {s.replace('_', ' ')}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label htmlFor="item-brand" className="mb-1 block text-[11px] font-medium text-taupe">
+                        Brand
+                      </label>
+                      <input
+                        id="item-brand"
+                        type="text"
+                        value={brand}
+                        onChange={(e) => setBrand(e.target.value)}
+                        placeholder="Snitch"
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="item-size" className="mb-1 block text-[11px] font-medium text-taupe">
+                        Size
+                      </label>
+                      <input
+                        id="item-size"
+                        type="text"
+                        value={size}
+                        onChange={(e) => setSize(e.target.value)}
+                        placeholder="M / 30"
+                        className={inputClass}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="item-purchase-date" className="mb-1 block text-[11px] font-medium text-taupe">
+                        Bought
+                      </label>
+                      <input
+                        id="item-purchase-date"
+                        type="date"
+                        value={purchaseDate}
+                        onChange={(e) => setPurchaseDate(e.target.value)}
+                        className={inputClass}
+                      />
+                    </div>
+                  </div>
+
+                  {category === 'bottom' && (
+                    <label className="flex cursor-pointer items-center gap-2 rounded-lg bg-cream/80 px-2.5 py-2 text-[11px] font-medium text-espresso">
+                      <input
+                        type="checkbox"
+                        checked={isHemmed}
+                        onChange={(e) => setIsHemmed(e.target.checked)}
+                        className="h-3.5 w-3.5 rounded border-sand accent-cognac"
+                      />
+                      Already hemmed / tailored (hides hem badge)
+                    </label>
+                  )}
+
+                  <div>
+                    <label htmlFor="item-notes" className="mb-1 block text-[11px] font-medium text-taupe">
+                      Notes
+                    </label>
+                    <textarea
+                      id="item-notes"
+                      rows={2}
+                      value={notes}
+                      onChange={(e) => setNotes(e.target.value)}
+                      placeholder="Shrinks in wash, tight shoulders, tailor done…"
+                      className={inputClass}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             {(liveEval.flags.length > 0 || liveEval.hemBadge) && (
