@@ -247,6 +247,11 @@ function extractBalancedJsonObject(source: string, marker: string): Record<strin
 }
 
 function extractJsonLdProduct(html: string): Record<string, unknown> | null {
+  const isProductType = (val: unknown): boolean => {
+    if (typeof val === 'string') return val === 'Product' || val === 'ProductGroup';
+    if (Array.isArray(val)) return val.some((t) => t === 'Product' || t === 'ProductGroup');
+    return false;
+  };
   const scriptRe = /<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   let match: RegExpExecArray | null;
   while ((match = scriptRe.exec(html)) !== null) {
@@ -256,10 +261,10 @@ function extractJsonLdProduct(html: string): Record<string, unknown> | null {
       for (const entry of list) {
         if (entry && typeof entry === 'object') {
           const obj = entry as Record<string, unknown>;
-          if (obj['@type'] === 'Product') return obj;
+          if (isProductType(obj['@type'])) return obj;
           if (Array.isArray(obj['@graph'])) {
             const product = obj['@graph'].find(
-              (g) => g && typeof g === 'object' && (g as Record<string, unknown>)['@type'] === 'Product'
+              (g) => g && typeof g === 'object' && isProductType((g as Record<string, unknown>)['@type'])
             );
             if (product) return product as Record<string, unknown>;
           }
@@ -270,6 +275,140 @@ function extractJsonLdProduct(html: string): Record<string, unknown> | null {
     }
   }
   return null;
+}
+
+function decodeHtmlEntities(value: string): string {
+  return value
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>');
+}
+
+function normalizeImageUrl(raw: string | null | undefined, baseUrl: string): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = decodeHtmlEntities(raw.trim());
+  if (!trimmed || trimmed.startsWith('data:')) return null;
+  try {
+    const resolved = trimmed.startsWith('//')
+      ? new URL(`https:${trimmed}`)
+      : new URL(trimmed, baseUrl);
+    if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return null;
+    return resolved.toString();
+  } catch {
+    return null;
+  }
+}
+
+function extractJsonLdImage(ld: Record<string, unknown> | null, baseUrl: string): string | null {
+  if (!ld) return null;
+  const candidates = Array.isArray(ld.image) ? ld.image : [ld.image];
+  for (const item of candidates) {
+    if (typeof item === 'string') {
+      const url = normalizeImageUrl(item, baseUrl);
+      if (url) return url;
+    } else if (item && typeof item === 'object') {
+      const obj = item as Record<string, unknown>;
+      const raw =
+        (typeof obj.url === 'string' && obj.url) ||
+        (typeof obj.contentUrl === 'string' && obj.contentUrl) ||
+        null;
+      const url = normalizeImageUrl(raw, baseUrl);
+      if (url) return url;
+    }
+  }
+  return null;
+}
+
+function getLinkHref(html: string, rel: string): string | null {
+  const patterns = [
+    new RegExp(`<link[^>]+rel=["']${rel}["'][^>]+href=["']([^"']+)["']`, 'i'),
+    new RegExp(`<link[^>]+href=["']([^"']+)["'][^>]+rel=["']${rel}["']`, 'i'),
+  ];
+  for (const re of patterns) {
+    const m = html.match(re);
+    if (m?.[1]) return m[1].trim();
+  }
+  return null;
+}
+
+/** Fallback: scans raw HTML `<img>` tags and scores likely product images. */
+function extractBestHtmlImage(html: string, baseUrl: string, hintText: string): string | null {
+  const imgRe = /<img\b[^>]*>/gi;
+  const attrVal = (tag: string, attr: string): string | null => {
+    const m = tag.match(new RegExp(`\\b${attr}=["']([^"']+)["']`, 'i'));
+    return m?.[1]?.trim() ?? null;
+  };
+  const pickFromSrcset = (srcset: string): string | null => {
+    const parts = srcset
+      .split(',')
+      .map((p) => p.trim().split(/\s+/)[0])
+      .filter(Boolean);
+    return parts.length > 0 ? parts[parts.length - 1] : null;
+  };
+
+  const hintWords = hintText
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 4)
+    .slice(0, 8);
+
+  let bestUrl: string | null = null;
+  let bestScore = 0;
+  let match: RegExpExecArray | null;
+  let count = 0;
+
+  while ((match = imgRe.exec(html)) !== null && count < 80) {
+    count++;
+    const tag = match[0];
+    const srcset = attrVal(tag, 'srcset') || attrVal(tag, 'data-srcset');
+    const rawSrc =
+      attrVal(tag, 'data-src') ||
+      attrVal(tag, 'data-lazy-src') ||
+      (srcset ? pickFromSrcset(srcset) : null) ||
+      attrVal(tag, 'src');
+
+    const url = normalizeImageUrl(rawSrc, baseUrl);
+    if (!url) continue;
+    const lowerUrl = url.toLowerCase();
+
+    // Skip icons, SVGs, logos, sprites, and tracking pixels
+    if (
+      /\.svg(\?|$)|logo|icon|sprite|favicon|avatar|badge|banner|pixel|tracking|spacer|placeholder|loading/.test(
+        lowerUrl
+      )
+    ) {
+      continue;
+    }
+
+    const alt = (attrVal(tag, 'alt') || '').toLowerCase();
+    const width = Number(attrVal(tag, 'width') || 0);
+    const height = Number(attrVal(tag, 'height') || 0);
+    if ((width > 0 && width < 100) || (height > 0 && height < 100)) continue;
+
+    let score = 1;
+    if (/assets\.myntassets\.com|images-na\.ssl-images-amazon|m\.media-amazon\.com|assets\.ajio\.com/.test(lowerUrl)) {
+      score += 4;
+    }
+    if (/product|catalog|pdp|gallery|h_\d{3,4}|w_\d{3,4}/.test(lowerUrl)) {
+      score += 2;
+    }
+    if (width >= 300 || height >= 300) {
+      score += 2;
+    }
+    for (const word of hintWords) {
+      if (alt.includes(word)) score += 2;
+      if (lowerUrl.includes(word)) score += 1;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestUrl = url;
+    }
+  }
+
+  return bestScore >= 3 ? bestUrl : null;
 }
 
 function normalizeColor(text: string): string | null {
@@ -400,7 +539,12 @@ function inferMerchant(hostname: string): 'myntra' | 'ajio' | 'zudio' | 'amazon'
 
 function extractMyntraStyleId(parsedUrl: URL): string | null {
   const m = parsedUrl.pathname.match(/\/(\d{6,10})(?:\/buy)?\/?$/i);
-  return m?.[1] ?? null;
+  if (m?.[1]) return m[1];
+  for (const key of ['styleId', 'styleid', 'style_id', 'productId', 'product_id', 'pid']) {
+    const val = parsedUrl.searchParams.get(key);
+    if (val && /^\d{6,10}$/.test(val.trim())) return val.trim();
+  }
+  return null;
 }
 
 function sanitizeSourceUrl(parsedUrl: URL, merchant: string, myntraStyleId: string | null): string {
@@ -439,11 +583,13 @@ function parsePrice(raw: unknown): number | null {
 
 function resolveMyntraImage(raw: string | null | undefined): string | null {
   if (!raw || typeof raw !== 'string') return null;
-  if (raw.startsWith('http://') || raw.startsWith('https://')) {
-    return raw
-      .replace('($height)', '1080')
-      .replace('($width)', '810')
-      .replace('($qualityPercentage)', '85');
+  const trimmed = raw.trim();
+  const absolute = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
+  if (absolute.startsWith('http://') || absolute.startsWith('https://')) {
+    return absolute
+      .replaceAll('($height)', '1080')
+      .replaceAll('($width)', '810')
+      .replaceAll('($qualityPercentage)', '85');
   }
   return null;
 }
@@ -468,8 +614,28 @@ function parseMyntraPdpData(pdp: Record<string, unknown>): ParsedPartial {
     parsePrice(priceObj?.mrp) ||
     parsePrice(pdp.mrp);
 
-  const media = pdp.media as { albums?: Array<{ images?: Array<{ src?: string }> }> } | undefined;
-  const firstImg = media?.albums?.[0]?.images?.[0]?.src;
+  const media = pdp.media as
+    | { albums?: Array<{ images?: Array<{ src?: string; secureSrc?: string; imageURL?: string }> }> }
+    | undefined;
+  let firstImg: string | undefined;
+  if (Array.isArray(media?.albums)) {
+    for (const album of media.albums) {
+      for (const img of album?.images ?? []) {
+        const candidate = img?.secureSrc || img?.src || img?.imageURL;
+        if (candidate) {
+          firstImg = candidate;
+          break;
+        }
+      }
+      if (firstImg) break;
+    }
+  }
+  if (!firstImg) {
+    firstImg =
+      (typeof pdp.searchImage === 'string' && pdp.searchImage) ||
+      (typeof pdp.defaultImage === 'string' && pdp.defaultImage) ||
+      undefined;
+  }
   const image_url = resolveMyntraImage(firstImg);
 
   const baseColour = typeof pdp.baseColour === 'string' ? pdp.baseColour : '';
@@ -494,7 +660,10 @@ function parseMyntraPdpData(pdp: Record<string, unknown>): ParsedPartial {
   };
 }
 
-async function fetchMyntraGateway(styleId: string, signal: AbortSignal): Promise<ParsedPartial | null> {
+async function fetchMyntraGateway(
+  styleId: string,
+  signal: AbortSignal
+): Promise<{ data: ParsedPartial | null; diag: string }> {
   try {
     const res = await fetch(`https://www.myntra.com/gateway/v2/product/${styleId}`, {
       signal,
@@ -509,16 +678,21 @@ async function fetchMyntraGateway(styleId: string, signal: AbortSignal): Promise
         'x-requested-with': 'browser',
       },
     });
-    if (!res.ok) return null;
+    if (!res.ok) return { data: null, diag: `gw_http_${res.status}` };
     const contentType = res.headers.get('content-type') || '';
-    if (!contentType.includes('json')) return null;
+    if (!contentType.includes('json')) return { data: null, diag: 'gw_non_json' };
     const json = (await res.json()) as Record<string, unknown>;
     const pdp = (json.style ?? json.pdpData ?? json) as Record<string, unknown>;
-    if (!pdp || typeof pdp !== 'object') return null;
+    if (!pdp || typeof pdp !== 'object') return { data: null, diag: 'gw_empty_pdp' };
     const parsed = parseMyntraPdpData(pdp);
-    return parsed.name || parsed.image_url ? parsed : null;
-  } catch {
-    return null;
+    return parsed.name || parsed.image_url
+      ? { data: parsed, diag: parsed.image_url ? 'gw_ok' : 'gw_no_image' }
+      : { data: null, diag: 'gw_no_fields' };
+  } catch (err) {
+    return {
+      data: null,
+      diag: err instanceof Error && err.name === 'AbortError' ? 'gw_timeout' : 'gw_error',
+    };
   }
 }
 
@@ -563,7 +737,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     parsedUrl.searchParams.get('color') || parsedUrl.searchParams.get('colour') || '';
   const hintCombined = [queryName, queryColor, slugHint].filter(Boolean).join(' ');
 
-  const fallbackMeta = () => {
+  const diags: string[] = [];
+  if (merchant === 'myntra' && !myntraStyleId) {
+    diags.push('no_style_id');
+  }
+
+  const fallbackMeta = (extraDiag?: string) => {
+    if (extraDiag) diags.push(extraDiag);
+    const diagSuffix = diags.length > 0 ? ` [${diags.join(', ')}]` : '';
     const inferred = inferCategory(hintCombined);
     const { fit, rise } = extractFitAndRise(hintCombined);
     const color = normalizeColor(queryColor) || normalizeColor(hintCombined);
@@ -586,8 +767,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       occasion,
       needs_manual_input: true,
       note: hasName
-        ? `Got product name & category from the link (${merchant} blocked photo/price). Upload a screenshot to grab the image & price, or save now.`
-        : "Couldn't read this link automatically. Upload a screenshot of the product page to auto-tag it.",
+        ? `Got product name & category from the link (${merchant} blocked photo/price${diagSuffix}). Upload a screenshot to grab the image & price, or save now.`
+        : `Couldn't read this link automatically${diagSuffix}. Upload a screenshot of the product page to auto-tag it.`,
     };
   };
 
@@ -597,7 +778,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   try {
     // Strategy 1: Myntra gateway JSON endpoint (cleanest data when not bot-blocked)
     if (merchant === 'myntra' && myntraStyleId) {
-      const gw = await fetchMyntraGateway(myntraStyleId, controller.signal);
+      const gwResult = await fetchMyntraGateway(myntraStyleId, controller.signal);
+      diags.push(gwResult.diag);
+      const gw = gwResult.data;
       if (gw?.name && gw?.image_url) {
         const mergedText = `${gw.name} ${hintCombined}`;
         res.status(200).json({
@@ -639,7 +822,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     });
 
     if (!response.ok) {
-      res.status(200).json(fallbackMeta());
+      res.status(200).json(fallbackMeta(`html_http_${response.status}`));
       return;
     }
 
@@ -653,7 +836,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (pdp) myx = parseMyntraPdpData(pdp);
     }
 
-    // Strategy 2b: JSON-LD + OpenGraph meta tags
+    // Strategy 2b: JSON-LD + OpenGraph/Twitter meta tags + scored `<img>` fallback
     const ld = extractJsonLdProduct(html);
     const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
 
@@ -665,17 +848,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       (titleMatch?.[1] ? titleMatch[1].trim() : '') ||
       '';
 
-    const name = rawName.split('|')[0].trim().slice(0, 100);
+    const name = decodeHtmlEntities(rawName.split('|')[0].trim()).slice(0, 100);
 
-    const ldImage = ld?.image;
     const image_url =
       myx?.image_url ||
-      getMetaContent(html, 'og:image') ||
-      (typeof ldImage === 'string'
-        ? ldImage
-        : Array.isArray(ldImage) && typeof ldImage[0] === 'string'
-          ? ldImage[0]
-          : null);
+      normalizeImageUrl(getMetaContent(html, 'og:image:secure_url'), targetUrl) ||
+      normalizeImageUrl(getMetaContent(html, 'og:image'), targetUrl) ||
+      normalizeImageUrl(getMetaContent(html, 'twitter:image'), targetUrl) ||
+      normalizeImageUrl(getMetaContent(html, 'twitter:image:src'), targetUrl) ||
+      normalizeImageUrl(getLinkHref(html, 'image_src'), targetUrl) ||
+      extractJsonLdImage(ld, targetUrl) ||
+      extractBestHtmlImage(html, targetUrl, `${name} ${hintCombined}`);
+
+    if (!image_url) {
+      diags.push(myx ? 'myx_no_image' : 'no_image_in_html');
+    }
 
     const offers = ld?.offers as Record<string, unknown> | undefined;
     const price =
@@ -700,6 +887,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const blockedOrEmpty = !name || !image_url;
     const needs_manual_input = blockedOrEmpty || !color || !fit;
+    const diagSuffix = diags.length > 0 ? ` [${diags.join(', ')}]` : '';
 
     res.status(200).json({
       ok: !blockedOrEmpty,
@@ -723,14 +911,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       needs_manual_input,
       note: blockedOrEmpty
         ? name
-          ? `Got product name & category from the link (${merchant} blocked photo/price). Upload a screenshot to grab the image & price, or save now.`
-          : "Couldn't read this link automatically. Upload a screenshot of the product page to auto-tag it."
+          ? `Got product name & category from the link (${merchant} blocked photo/price${diagSuffix}). Upload a screenshot to grab the image & price, or save now.`
+          : `Couldn't read this link automatically${diagSuffix}. Upload a screenshot of the product page to auto-tag it.`
         : needs_manual_input
           ? 'Extracted what was available — fill any missing color, fit, or inseam.'
           : undefined,
     });
-  } catch {
-    res.status(200).json(fallbackMeta());
+  } catch (err) {
+    const code = err instanceof Error && err.name === 'AbortError' ? 'timeout' : 'fetch_error';
+    res.status(200).json(fallbackMeta(code));
   } finally {
     clearTimeout(timeout);
   }

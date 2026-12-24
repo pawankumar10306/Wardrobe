@@ -117,17 +117,24 @@ export const AuthGate: React.FC<AuthGateProps> = ({ children }) => {
               <div key={n} className="h-7 w-16 animate-pulse rounded-full bg-oat" />
             ))}
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            {[1, 2, 3, 4].map((n) => (
-              <div
-                key={n}
-                className="overflow-hidden rounded-2xl border border-sand/60 bg-cream"
-              >
-                <div className="aspect-[4/5] animate-pulse bg-oat/60" />
-                <div className="space-y-2 p-3">
-                  <div className="h-3.5 w-3/4 animate-pulse rounded bg-oat" />
-                  <div className="h-3 w-1/2 animate-pulse rounded bg-oat/70" />
-                </div>
+          <div className="grid grid-cols-2 items-start gap-3">
+            {[
+              ['aspect-square', 'aspect-[2/3]'],
+              ['aspect-[2/3]', 'aspect-[4/3]'],
+            ].map((colAspects, colIdx) => (
+              <div key={colIdx} className="flex min-w-0 flex-col gap-3">
+                {colAspects.map((aspectClass, idx) => (
+                  <div
+                    key={idx}
+                    className="overflow-clip rounded-2xl border border-sand/60 bg-cream"
+                  >
+                    <div className={`${aspectClass} animate-pulse bg-oat/60`} />
+                    <div className="space-y-2 p-3">
+                      <div className="h-3.5 w-3/4 animate-pulse rounded bg-oat" />
+                      <div className="h-3 w-1/2 animate-pulse rounded bg-oat/70" />
+                    </div>
+                  </div>
+                ))}
               </div>
             ))}
           </div>

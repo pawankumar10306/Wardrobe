@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Shirt, Layers, User, ShoppingBag, Plus, Lock, RefreshCw } from 'lucide-react';
 import { AuthGate } from './components/AuthGate';
-import { ItemCard } from './components/ItemCard';
+import { MasonryGrid } from './components/MasonryGrid';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { ToastProvider, useToast } from './components/Toast';
 import { AddItemModal } from './features/ingestion/AddItemModal';
@@ -388,19 +388,14 @@ const WardrobeShell: React.FC<{
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-3">
-                {filteredWardrobe.map((item) => (
-                  <ItemCard
-                    key={item.id}
-                    item={item}
-                    targetInseam={profile.target_inseam}
-                    busy={busyItemId === item.id}
-                    onDelete={setPendingDelete}
-                    onMarkOwned={handleMarkOwned}
-                    onEdit={openEditModal}
-                  />
-                ))}
-              </div>
+              <MasonryGrid
+                items={filteredWardrobe}
+                targetInseam={profile.target_inseam}
+                busyItemId={busyItemId}
+                onDelete={setPendingDelete}
+                onMarkOwned={handleMarkOwned}
+                onEdit={openEditModal}
+              />
             )}
           </div>
         )}

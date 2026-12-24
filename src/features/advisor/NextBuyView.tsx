@@ -13,7 +13,7 @@ import { detectCapsuleGaps } from './gapDetector';
 import { evaluateSuitability } from './fitRules';
 import { importProductFromUrl } from '../ingestion/urlImporter';
 import { createItem } from '../../lib/supabase';
-import { ItemCard } from '../../components/ItemCard';
+import { MasonryGrid } from '../../components/MasonryGrid';
 import { useToast } from '../../components/Toast';
 import type { ItemCategory, ScrapedProduct, UserProfile, WardrobeItem } from '../../lib/types';
 
@@ -397,19 +397,14 @@ export const NextBuyView: React.FC<NextBuyViewProps> = ({
             No wishlist items yet. Score a shopping link above or add one directly.
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-3">
-            {wishlistItems.map((item) => (
-              <ItemCard
-                key={item.id}
-                item={item}
-                targetInseam={profile.target_inseam}
-                busy={busyItemId === item.id}
-                onMarkOwned={onMarkOwned}
-                onDelete={onDelete}
-                onEdit={onEdit}
-              />
-            ))}
-          </div>
+          <MasonryGrid
+            items={wishlistItems}
+            targetInseam={profile.target_inseam}
+            busyItemId={busyItemId}
+            onMarkOwned={onMarkOwned}
+            onDelete={onDelete}
+            onEdit={onEdit}
+          />
         )}
       </div>
     </div>

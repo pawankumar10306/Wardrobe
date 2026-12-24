@@ -4,6 +4,38 @@ import { getHemBadge } from '../features/advisor/fitRules';
 import { getColorSwatch } from '../lib/colors';
 import type { WardrobeItem } from '../lib/types';
 
+export function getItemMediaAspect(
+  item: Pick<WardrobeItem, 'category' | 'sub_category'>,
+  compact = false
+): { aspectClass: string; heightRatio: number } {
+  if (compact) {
+    return { aspectClass: 'aspect-square', heightRatio: 1 };
+  }
+  const sub = (item.sub_category ?? '').toLowerCase();
+  if (item.category === 'bottom' && !sub.includes('short')) {
+    return { aspectClass: 'aspect-[2/3]', heightRatio: 1.5 };
+  }
+  if (item.category === 'footwear') {
+    return { aspectClass: 'aspect-[4/3]', heightRatio: 0.75 };
+  }
+  return { aspectClass: 'aspect-square', heightRatio: 1 };
+}
+
+export function getEstimatedCardHeight(
+  item: WardrobeItem,
+  targetInseam = 26.5,
+  columnWidth = 200
+): number {
+  const { heightRatio } = getItemMediaAspect(item);
+  const imageHeight = columnWidth * heightRatio;
+  const baseMetaHeight = 84;
+  const hemHeight = getHemBadge(item.category, item.inseam_in, targetInseam, item.sub_category)
+    ? 30
+    : 0;
+  const wishlistHeight = item.status === 'wishlist' ? 38 : 0;
+  return imageHeight + baseMetaHeight + hemHeight + wishlistHeight;
+}
+
 interface ItemCardProps {
   item: WardrobeItem;
   targetInseam?: number;
@@ -24,13 +56,12 @@ export const ItemCard: React.FC<ItemCardProps> = React.memo(({
   compact = false,
 }) => {
   const hemBadge = getHemBadge(item.category, item.inseam_in, targetInseam, item.sub_category);
+  const { aspectClass } = getItemMediaAspect(item, compact);
 
   return (
-    <article className={`group flex flex-col overflow-hidden rounded-2xl border border-sand/80 bg-cream shadow-cozy transition hover:border-clay/60 ${busy ? 'opacity-70' : ''}`}>
+    <article className={`group flex flex-col overflow-clip rounded-2xl border border-sand/80 bg-cream shadow-cozy transition hover:border-clay/60 ${busy ? 'opacity-70' : ''}`}>
       <div
-        className={`relative flex items-center justify-center bg-oat/55 ${
-          compact ? 'aspect-square' : 'aspect-[4/5]'
-        }`}
+        className={`relative w-full shrink-0 overflow-clip bg-oat/55 ${aspectClass}`}
       >
         {item.image_url ? (
           <img
@@ -38,27 +69,27 @@ export const ItemCard: React.FC<ItemCardProps> = React.memo(({
             alt={item.name}
             loading="lazy"
             decoding="async"
-            className="h-full w-full object-contain p-2.5"
+            className="absolute inset-0 h-full w-full object-contain p-2.5"
           />
         ) : (
-          <div className="flex flex-col items-center gap-1.5 text-clay">
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 text-clay">
             <Shirt className="h-8 w-8 stroke-[1.5]" />
             <span className="text-[11px] capitalize">{item.color.replace(/_/g, ' ')}</span>
           </div>
         )}
 
         {item.pending_sync ? (
-          <span className="absolute left-2 top-2 rounded-full border border-cognac/20 bg-cognac-soft px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-cognac">
+          <span className="absolute left-2 top-2 z-10 rounded-full border border-cognac/20 bg-cognac-soft px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-cognac">
             Pending Sync
           </span>
         ) : item.status === 'wishlist' ? (
-          <span className="absolute left-2 top-2 rounded-full border border-ochre/20 bg-ochre-soft px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ochre">
+          <span className="absolute left-2 top-2 z-10 rounded-full border border-ochre/20 bg-ochre-soft px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ochre">
             Wishlist
           </span>
         ) : null}
 
         {(onEdit || onDelete) && (
-          <div className="absolute right-2 top-2 flex flex-col gap-1.5">
+          <div className="absolute right-2 top-2 z-10 flex flex-col gap-1.5">
             {onEdit && !item.pending_sync && (
               <button
                 type="button"
@@ -85,7 +116,7 @@ export const ItemCard: React.FC<ItemCardProps> = React.memo(({
         )}
       </div>
 
-      <div className="flex flex-1 flex-col gap-1.5 p-3">
+      <div className="flex flex-col gap-1.5 p-3">
         <div className="flex items-start justify-between gap-2">
           <h3 className="line-clamp-1 font-display text-[13px] font-semibold leading-snug text-espresso">
             {item.name}
